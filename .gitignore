@@ -8,3 +8,4 @@ local.properties
 *.jks
 key.properties
 .env
+assets/tts/model.zip

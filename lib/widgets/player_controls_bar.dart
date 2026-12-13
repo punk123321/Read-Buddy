@@ -47,7 +47,7 @@ class QuickStrip extends StatelessWidget {
       AudioStatus.ready => ('● အဆင်သင့်', c.greenSoft, c.green),
       AudioStatus.preparing => ('⏳ ပြင်နေသည်', c.blueSoft, c.blue),
       AudioStatus.needed => ('🎙️ အသံပြင်ရန်', c.surface, c.muted),
-      AudioStatus.device => ('📱 ဖုန်းအသံ', c.amberSoft, c.amber),
+      AudioStatus.device => ('📱 ဖုန်းစနစ်အသံ', c.amberSoft, c.amber),
     };
 
     return SizedBox(

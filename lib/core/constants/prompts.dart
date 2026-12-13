@@ -8,18 +8,21 @@ class Models {
 
 class VoicePreset {
   const VoicePreset(this.id, this.emoji, this.labelMm, this.labelEn,
-      this.geminiVoice, this.style);
+      this.geminiVoice, this.localSpeaker, this.style);
   final String id, emoji, labelMm, labelEn, geminiVoice, style;
+
+  /// Speaker number in the on-device model.
+  final int localSpeaker;
 }
 
 const voicePresets = <VoicePreset>[
-  VoicePreset('girl', '👧', 'ကလေးမလေး', 'Little Girl', 'Leda',
+  VoicePreset('girl', '👧', 'ကလေးမလေး', 'Little Girl', 'Leda', 7,
       "Read aloud in a cheerful, clear, natural young girl's voice suitable for a child learning English. Keep steady phrasing, natural pauses at commas and periods, and crisp pronunciation."),
-  VoicePreset('boy', '👦', 'ကလေးလေး', 'Little Boy', 'Puck',
+  VoicePreset('boy', '👦', 'ကလေးလေး', 'Little Boy', 'Puck', 6,
       "Read aloud in a friendly, bright, energetic young boy's voice suitable for a child learning English. Keep natural phrasing, clear pauses, and lively intonation."),
-  VoicePreset('teacher', '👩‍🏫', 'ဆရာမ', 'Kind Teacher', 'Aoede',
+  VoicePreset('teacher', '👩‍🏫', 'ဆရာမ', 'Kind Teacher', 'Aoede', 3,
       "Read aloud in a warm, patient English teacher's voice for young learners. Enunciate clearly with expressive phrasing and gentle pauses."),
-  VoicePreset('storyteller', '📖', 'ပုံပြင်', 'Storyteller', 'Sulafat',
+  VoicePreset('storyteller', '📖', 'ပုံပြင်', 'Storyteller', 'Sulafat', 4,
       'Read aloud like a gentle bedtime storyteller with expressive intonation, clear pacing, and natural breathing pauses.'),
 ];
 

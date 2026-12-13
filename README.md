@@ -13,13 +13,15 @@ Flutter Android app built from `docs/` and the handoff package.
 
 ```bash
 bash tool/setup_android.sh   # android/ folder ဖန်တီးပေးသည်
+bash tool/fetch_voice.sh     # offline အသံ model ယူသည်
 flutter pub get
 flutter run
 ```
 
 ## သုံးနည်း
 
-⚙️ → Gemini API Key ထည့်ပါ။ Key မရှိရင် ဖုန်းရဲ့ အသံနဲ့ on-device OCR ကို သုံးပါမယ်။
+API Key မလိုပါ။ အသံ၊ OCR၊ စကားစုခွဲခြင်း၊ စကားလုံးစာရင်း အားလုံး ဖုန်းထဲမှာ အလုပ်လုပ်ပါတယ်။
+Gemini API Key ထည့်ရင် အရည်အသွေး ပိုကောင်းတဲ့ အသံနဲ့ AI ကို သုံးပါမယ် (⚙️)။
 
 ## Notes
 
@@ -28,3 +30,5 @@ flutter run
 - Fonts: Nunito and Noto Sans Myanmar (SIL OFL, licences in `assets/fonts/`).
 - Default models are `gemini-3.8-flash` and `gemini-3.8-flash-tts`
   (Settings → အဆင့်မြင့်).
+- Offline voice: KittenTTS nano (Apache-2.0) run by sherpa-onnx; its
+  `espeak-ng-data` is GPL-3.0.

@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:readbuddy/core/theme/app_theme.dart';
+import 'package:readbuddy/core/utils/glossary.dart';
 import 'package:readbuddy/core/utils/text_parser.dart';
 import 'package:readbuddy/data/models/models.dart';
 import 'package:readbuddy/widgets/phrase_notation.dart';
@@ -19,6 +22,15 @@ void main() {
     final phrases = heuristicPhrases(s);
     expect(phrases.map((p) => p.text).join(' '), s);
     expect(phrases.last.pause, '//');
+  });
+
+  test('word list finds inflected forms', () {
+    final glossary = Glossary.parse(
+        File('assets/data/glossary.txt').readAsStringSync());
+    for (final word in ['sat', 'stars', 'Counting', 'looked', 'tiny']) {
+      expect(glossary.lookup(word), isNotNull, reason: word);
+    }
+    expect(glossary.lookup('zzyzx'), isNull);
   });
 
   testWidgets('phrase notation fits a 360dp phone', (tester) async {

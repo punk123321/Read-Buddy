@@ -60,6 +60,25 @@ class _WordSheetState extends State<_WordSheet> {
                 children: [
                   box('${snapshot.error}', c.coralSoft,
                       mm(14, color: c.coral)),
+                  const SizedBox(height: 10),
+                  TextField(
+                    style: mm(15, color: c.text),
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(
+                      labelText: 'မြန်မာအဓိပ္ပာယ် ထည့်ရန်',
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16)),
+                    ),
+                    onSubmitted: (value) async {
+                      if (value.trim().isEmpty) return;
+                      await widget.app.saveOwnMeaning(widget.word, value);
+                      if (mounted) {
+                        setState(() {
+                          _info = _load();
+                        });
+                      }
+                    },
+                  ),
                   TextButton(
                     onPressed: () => setState(() {
                       _info = _load();

@@ -53,20 +53,57 @@ String cleanWord(String token) => token
 String alnumKey(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
-/// Offline phrasing: break at commas, then roughly every four words.
-List<Phrase> heuristicPhrases(String sentence) {
-  final chunks = <List<String>>[];
-  for (final part in sentence.split(RegExp(r'(?<=[,;:]) +'))) {
-    final words = part.trim().split(RegExp(r'\s+'));
-    var i = 0;
-    while (i < words.length) {
-      final left = words.length - i;
-      // Never leave a single word on its own at the end.
-      final take = left <= 5 ? left : 4;
-      chunks.add(words.sublist(i, i + take));
-      i += take;
+/// Words that usually open a new meaning group.
+const _openers = {
+  'and', 'but', 'or', 'because', 'when', 'while', 'where', 'as', 'so', 'if',
+  'who', 'which', 'that', 'with', 'without', 'in', 'on', 'at', 'to', 'from',
+  'into', 'by', 'for', 'before', 'after', 'until', 'through', 'under', 'over',
+};
+
+List<List<String>> _chunks(List<String> words) {
+  final out = <List<String>>[];
+  var current = <String>[];
+  for (var i = 0; i < words.length; i++) {
+    final left = words.length - i;
+    final word = cleanWord(words[i]).toLowerCase();
+    // Break before an opener, never leaving a single word on either side.
+    final natural = current.length >= 2 && left >= 2 && _openers.contains(word);
+    final tooLong = current.length >= 5 && left >= 2;
+    if (natural || tooLong) {
+      out.add(current);
+      current = <String>[];
     }
+    current.add(words[i]);
   }
+  if (current.isNotEmpty) out.add(current);
+  return out;
+}
+
+String _tip(List<String> words, {required bool last, required bool question}) {
+  final clean = [for (final w in words) cleanWord(w).toLowerCase()];
+  String? find(bool Function(String) test) {
+    for (final w in clean) {
+      if (test(w)) return w;
+    }
+    return null;
+  }
+
+  if (last && question) return 'မေးခွန်းမို့ အဆုံးမှာ အသံမြှင့်ပါ';
+  final past = find((w) => w.length > 4 && w.endsWith('ed'));
+  if (past != null) return '$past ရဲ့ အဆုံးသံကို ပီပီသသ ပိတ်ပါ';
+  final th = find((w) => w.length > 3 && w.contains('th'));
+  if (th != null) return '$th မှာ th သံ: လျှာဖျားကို သွားကြားထားပါ';
+  final ing = find((w) => w.length > 4 && w.endsWith('ing'));
+  if (ing != null) return '$ing ရဲ့ -ing ကို နှာသံနဲ့ ဖတ်ပါ';
+  return last ? 'ဝါကျအဆုံးမှာ အသံချပြီး ရပ်ပါ' : 'ခဏနားပြီး ဆက်ဖတ်ပါ';
+}
+
+/// Offline phrasing: commas first, then 2 to 5 word meaning groups.
+List<Phrase> heuristicPhrases(String sentence) {
+  final chunks = <List<String>>[
+    for (final part in sentence.split(RegExp(r'(?<=[,;:]) +')))
+      ..._chunks(part.trim().split(RegExp(r'\s+'))),
+  ];
   final question = sentence.contains('?');
   return [
     for (var i = 0; i < chunks.length; i++)
@@ -74,11 +111,13 @@ List<Phrase> heuristicPhrases(String sentence) {
         text: chunks[i].join(' '),
         stressed: chunks[i]
             .map(cleanWord)
-            .where((w) => w.length > 3 && !_stopWords.contains(w.toLowerCase()))
-            .take(2)
+            .where((w) => w.length > 2 && !_stopWords.contains(w.toLowerCase()))
+            .take(3)
             .toList(),
         pause: i == chunks.length - 1 ? '//' : '/',
         intonation: i < chunks.length - 1 || question ? 'up' : 'down',
+        tipMm: _tip(chunks[i],
+            last: i == chunks.length - 1, question: question),
       )
   ];
 }

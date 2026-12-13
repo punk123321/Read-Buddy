@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  archive: ^4.0.0
   crypto: ^3.0.6
   file_selector: ^1.0.3
   flutter_secure_storage: ^9.2.4
@@ -18,6 +19,7 @@ dependencies:
   image_picker: ^1.1.2
   just_audio: ^0.10.4
   path_provider: ^2.1.5
+  sherpa_onnx: ^1.12.0
 
 dev_dependencies:
   flutter_test:
@@ -27,6 +29,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/data/sample_stories.json
+    - assets/data/glossary.txt
+    - assets/tts/model.zip
   fonts:
     - family: Nunito
       fonts:

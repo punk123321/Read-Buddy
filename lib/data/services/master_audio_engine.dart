@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
 
@@ -7,6 +8,7 @@ import '../../core/utils/audio_slicer.dart';
 import '../models/models.dart';
 import 'gemini_api_service.dart';
 import 'local_cache_service.dart';
+import 'offline_voice.dart';
 
 class MasterAudio {
   const MasterAudio(this.key, this.path, this.timeline);
@@ -24,6 +26,11 @@ class MasterAudioEngine {
 
   static const _chunkLimit = 1800;
 
+  final OfflineVoice offlineVoice = OfflineVoice();
+
+  /// True to speak with the on-device model instead of the API.
+  bool local = true;
+
   final AudioPlayer _player = AudioPlayer();
   final AudioPlayer _chime = AudioPlayer();
   final Map<String, Future<MasterAudio>> _inFlight = {};
@@ -36,8 +43,23 @@ class MasterAudioEngine {
   Stream<int> get positionMs =>
       _player.positionStream.map((p) => _offsetMs + p.inMilliseconds);
 
-  String keyFor(Passage passage, VoicePreset voice) => LocalCacheService.hashKey(
-      passage.text, '${voice.id}|${_api.ttsModel}');
+  String get _source => local ? OfflineVoice.id : _api.ttsModel;
+
+  String keyFor(Passage passage, VoicePreset voice) =>
+      LocalCacheService.hashKey(passage.text, '${voice.id}|$_source');
+
+  /// Cache file for a single word.
+  File wordFile(String word, VoicePreset voice) => _cache.audioFile(
+      LocalCacheService.hashKey(
+          word.toLowerCase(), 'word|${voice.id}|$_source'));
+
+  Future<void> createWord(String word, VoicePreset voice) async {
+    final file = wordFile(word, voice);
+    final pcm = local
+        ? (await offlineVoice.synthesize([word], voice.localSpeaker)).single
+        : decodeAudio(await _api.synthesize(word, voice));
+    await _cache.writeBytes(file, encodeWav(pcm));
+  }
 
   Future<MasterAudio?> cached(Passage passage, VoicePreset voice) async {
     final key = keyFor(passage, voice);
@@ -62,7 +84,8 @@ class MasterAudioEngine {
 
   Future<MasterAudio> obtain(Passage passage, VoicePreset voice) {
     final key = keyFor(passage, voice);
-    return _inFlight[key] ??= _create(passage, voice, key)
+    final onDevice = local;
+    return _inFlight[key] ??= _create(passage, voice, key, onDevice)
         // A block body on purpose: returning the removed future here would
         // make it wait on itself.
         .whenComplete(() {
@@ -70,10 +93,29 @@ class MasterAudioEngine {
     });
   }
 
-  Future<MasterAudio> _create(
+  /// One recording per sentence, so every boundary is exact.
+  Future<MasterAudio> _createLocal(
       Passage passage, VoicePreset voice, String key) async {
+    final parts = await offlineVoice.synthesize(
+        [for (final s in passage.sentences) s.text], voice.localSpeaker);
+    final joined = joinSentences(parts,
+        [for (final s in passage.sentences) s.paragraph]);
+    return _store(key, joined.$1, joined.$2);
+  }
+
+  Future<MasterAudio> _store(
+      String key, Pcm pcm, AudioTimeline timeline) async {
+    final file = _cache.audioFile(key);
+    await _cache.writeBytes(file, encodeWav(pcm));
+    await _cache.writeJson(_cache.timelineFile(key), timeline.toJson());
+    return MasterAudio(key, file.path, timeline);
+  }
+
+  Future<MasterAudio> _create(
+      Passage passage, VoicePreset voice, String key, bool onDevice) async {
     final hit = await cached(passage, voice);
     if (hit != null) return hit;
+    if (onDevice) return _createLocal(passage, voice, key);
 
     // Long passages are synthesized paragraph by paragraph and joined.
     final chunks = <String>[];
@@ -93,10 +135,7 @@ class MasterAudioEngine {
     final pcm = parts.length == 1 ? parts.single : concatPcm(parts);
     final timeline =
         buildTimeline(pcm, [for (final s in passage.sentences) s.text]);
-    final file = _cache.audioFile(key);
-    await _cache.writeBytes(file, encodeWav(pcm));
-    await _cache.writeJson(_cache.timelineFile(key), timeline.toJson());
-    return MasterAudio(key, file.path, timeline);
+    return _store(key, pcm, timeline);
   }
 
   /// Plays [range] of [path], or the whole file. Completes with true when the

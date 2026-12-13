@@ -87,6 +87,38 @@ Pcm concatPcm(List<Pcm> parts, {int gapMs = 300}) {
   return Pcm(out, rate);
 }
 
+/// Joins one recording per sentence and records where each one landed.
+(Pcm, AudioTimeline) joinSentences(List<Pcm> parts, List<int> paragraphs) {
+  final rate = parts.first.sampleRate;
+  final starts = <int>[];
+  var total = 0;
+  for (var i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      total +=
+          rate * (paragraphs[i] == paragraphs[i - 1] ? 350 : 650) ~/ 1000;
+    }
+    starts.add(total);
+    total += parts[i].samples.length;
+  }
+  final samples = Int16List(total);
+  for (var i = 0; i < parts.length; i++) {
+    samples.setAll(starts[i], parts[i].samples);
+  }
+  final pcm = Pcm(samples, rate);
+  int ms(int sample) => sample * 1000 ~/ rate;
+  final ranges = [
+    for (var i = 0; i < parts.length; i++)
+      TimeRange(
+        math.max(0, ms(starts[i]) - 30),
+        math.min(pcm.durationMs, ms(starts[i] + parts[i].samples.length) + 40),
+      )
+  ];
+  return (
+    pcm,
+    AudioTimeline(pcm.durationMs, ranges, scanSilence(pcm).valleys)
+  );
+}
+
 /// Gentle two-tone C6 -> E6 "your turn" chime.
 Uint8List buildChimeWav() {
   const rate = 24000;

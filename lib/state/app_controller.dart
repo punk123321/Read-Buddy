@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../core/constants/prompts.dart';
 import '../core/utils/audio_slicer.dart';
+import '../core/utils/glossary.dart';
 import '../core/utils/text_parser.dart';
 import '../data/models/models.dart';
 import '../data/services/gemini_api_service.dart';
@@ -108,7 +109,13 @@ class AppController extends ChangeNotifier {
 
   VoicePreset get voice => voiceById(voiceId);
   bool get hasKey => api.apiKey.isNotEmpty;
-  bool get deviceMode => forceDeviceVoice || !hasKey;
+  /// Whether the Gemini API may be used. Everything also works without it.
+  bool get aiOnline => hasKey && !forceDeviceVoice;
+
+  /// Last resort: the phone's own voice, if the bundled model cannot run.
+  bool get deviceMode => _localFailed && !aiOnline;
+  bool _localFailed = false;
+  Glossary _glossary = Glossary(const {});
 
   AudioStatus get audioStatus {
     if (deviceMode) return AudioStatus.device;
@@ -137,6 +144,9 @@ class AppController extends ChangeNotifier {
       api.ttsModel = '${s['ttsModel'] ?? Models.tts}';
     }
     api.apiKey = await cache.readApiKey();
+    engine.local = !aiOnline;
+    _glossary =
+        Glossary.parse(await rootBundle.loadString('assets/data/glossary.txt'));
 
     final raw = jsonDecode(
         await rootBundle.loadString('assets/data/sample_stories.json')) as List;
@@ -235,7 +245,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       String text;
-      if (deviceMode) {
+      if (!aiOnline) {
         text = await recognizeOffline(path);
       } else {
         try {
@@ -320,6 +330,8 @@ class AppController extends ChangeNotifier {
     api.textModel = textModel.trim().isEmpty ? Models.text : textModel.trim();
     api.ttsModel = ttsModel.trim().isEmpty ? Models.tts : ttsModel.trim();
     forceDeviceVoice = deviceVoice;
+    engine.local = !aiOnline;
+    _localFailed = false;
     darkMode = dark;
     _master = null;
     notifyListeners();
@@ -412,7 +424,7 @@ class AppController extends ChangeNotifier {
       final key = LocalCacheService.hashKey(target.text, 'phrasing');
       var json = await cache.readPhrasing(key);
       if (json == null) {
-        if (deviceMode) return;
+        if (!aiOnline) return;
         final fresh = await api.analyzePhrasing(target.text);
         await cache.writePhrasing(key, fresh);
         json = fresh;
@@ -490,6 +502,11 @@ class AppController extends ChangeNotifier {
       _notices.add(Notice(e.messageMm, retry: retry));
       return false;
     } catch (_) {
+      if (!aiOnline) {
+        _localFailed = true;
+        _notices.add(const Notice('အသံ model မရလို့ ဖုန်းအသံနဲ့ ဖတ်ပါမယ်'));
+        return true;
+      }
       _notices.add(Notice('အသံ ပြင်ဆင်မရပါ', retry: retry));
       return false;
     } finally {
@@ -686,7 +703,7 @@ class AppController extends ChangeNotifier {
     final audio = prepareAudio(
         retry: () => unawaited(startCoach(index, rate: rate)));
     // The model's chunks come first; wait for them before the lesson starts.
-    if (!deviceMode) await ensurePhrasing();
+    if (aiOnline) await ensurePhrasing();
     if (session != _session) return;
     if (!identical(before, steps)) i = _firstStepOf(sentence);
     coachIndex = i;
@@ -740,13 +757,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     final rate = slow ? 0.72 : 1.0;
     final preset = voice;
-    final file = cache.audioFile(LocalCacheService.hashKey(
-        word.toLowerCase(), 'word|${preset.id}|${api.ttsModel}'));
+    final file = engine.wordFile(word, preset);
     if (!deviceMode && await file.exists()) {
       await engine.play(file.path, speed: rate);
       return;
     }
-    // Sound now from the device; fetch the nicer voice for next time.
+    // Sound now from the phone; make the nicer voice for next time.
     if (!deviceMode) unawaited(_cacheWord(word, preset, file));
     await device.speak(word, speed: rate);
   }
@@ -756,28 +772,45 @@ class AppController extends ChangeNotifier {
   Future<void> _cacheWord(String word, VoicePreset preset, File file) async {
     if (!_fetchingWords.add(file.path)) return;
     try {
-      final pcm = decodeAudio(await api.synthesize(word, preset));
-      await cache.writeBytes(file, encodeWav(pcm));
+      await engine.createWord(word, preset);
     } catch (_) {
-      // The device voice has already spoken the word.
+      // The phone's voice has already spoken the word.
     } finally {
       _fetchingWords.remove(file.path);
     }
   }
 
+  static String _wordKey(String word, String sentence) =>
+      LocalCacheService.hashKey(sentence, 'info|${word.toLowerCase()}');
+
+  /// A parent's own entry, then a saved answer, then the API, then the
+  /// built-in word list.
   Future<WordInfo> lookupWord(String word, String sentence) async {
-    final key = LocalCacheService.hashKey(
-        sentence, 'info|${word.toLowerCase()}');
+    final own = _words['own|${word.toLowerCase()}'];
+    if (own is Map) return WordInfo.fromJson(Map<String, dynamic>.from(own));
+    final key = _wordKey(word, sentence);
     final hit = _words[key];
     if (hit is Map) return WordInfo.fromJson(Map<String, dynamic>.from(hit));
-    if (forceDeviceVoice) {
-      throw const ApiException(
-          'အော့ဖ်လိုင်းမုဒ်မှာ အဓိပ္ပာယ် မရှာနိုင်ပါ');
+    final local = _glossary.lookup(word);
+    if (aiOnline) {
+      try {
+        final info = await api.lookupWord(word, sentence);
+        _words[key] = info.toJson();
+        await cache.write('words', _words);
+        return info;
+      } on ApiException {
+        if (local == null) rethrow;
+      }
     }
-    final info = await api.lookupWord(word, sentence);
-    _words[key] = info.toJson();
+    if (local != null) return local;
+    throw const ApiException(
+        'ဒီစကားလုံး စာရင်းထဲ မရှိသေးပါ။ အောက်မှာ အဓိပ္ပာယ် ထည့်ထားနိုင်ပါတယ်');
+  }
+
+  Future<void> saveOwnMeaning(String word, String meaning) async {
+    _words['own|${word.toLowerCase()}'] =
+        WordInfo(word: word, meaningMm: meaning.trim()).toJson();
     await cache.write('words', _words);
-    return info;
   }
 
   @override

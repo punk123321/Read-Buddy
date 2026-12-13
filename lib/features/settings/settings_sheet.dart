@@ -58,12 +58,12 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       children: [
         Text('⚙️ ဆက်တင်',
             style: mm(18, weight: FontWeight.w700, color: c.text)),
-        Text('API Key ကို ဒီဖုန်းထဲမှာပဲ လုံခြုံစွာ သိမ်းထားပါတယ်။',
+        Text('API Key မလိုပါဘူး။ ထည့်ချင်မှ ထည့်ပါ (ဒီဖုန်းထဲမှာပဲ သိမ်းပါတယ်)။',
             style: mm(13, color: c.muted)),
         _field(_key, 'Gemini API Key', secret: true),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: Text('📱 အော့ဖ်လိုင်းမုဒ် (ဖုန်းအသံ)',
+          title: Text('📱 API မသုံးဘဲ ဖုန်းထဲမှာပဲ',
               style: mm(14, color: c.text)),
           value: _device,
           onChanged: (v) => setState(() => _device = v),

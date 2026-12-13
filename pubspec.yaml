@@ -1,0 +1,46 @@
+name: readbuddy
+description: ReadBuddy - child friendly English reading coach with a Burmese UI.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+  file_selector: ^1.0.3
+  flutter_secure_storage: ^9.2.4
+  flutter_tts: ^4.2.0
+  google_mlkit_text_recognition: ^0.15.0
+  http: ^1.2.2
+  image_picker: ^1.1.2
+  just_audio: ^0.10.4
+  path_provider: ^2.1.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/sample_stories.json
+  fonts:
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-600.ttf
+          weight: 600
+        - asset: assets/fonts/Nunito-700.ttf
+          weight: 700
+        - asset: assets/fonts/Nunito-800.ttf
+          weight: 800
+    - family: NotoSansMyanmar
+      fonts:
+        - asset: assets/fonts/NotoSansMyanmar-400.ttf
+          weight: 400
+        - asset: assets/fonts/NotoSansMyanmar-600.ttf
+          weight: 600
+        - asset: assets/fonts/NotoSansMyanmar-700.ttf
+          weight: 700

@@ -1,0 +1,109 @@
+[
+  {
+    "id": "little_explorer",
+    "title": "The Little Star Explorer",
+    "level": "Beginner (Grade 2-3)",
+    "paragraphs": [
+      "Every evening, Maya sat by her bedroom window and looked up at the dark blue sky. She loved counting the bright stars as they began to twinkle one by one.",
+      "One cool night, her grandfather gave her a small silver telescope. Through the glass, the round moon looked huge and full of tiny craters.",
+      "Maya smiled and whispered softly, \"Someday, I want to fly into space and visit the stars!\" Her grandfather laughed and told her to always keep dreaming big."
+    ],
+    "precomputed_phrases": [
+      {
+        "text": "Every evening, Maya sat by her bedroom window and looked up at the dark blue sky.",
+        "phrases": [
+          {
+            "text": "Every evening,",
+            "stressed_words": [
+              "Every",
+              "evening"
+            ],
+            "pause": "/",
+            "intonation": "up",
+            "tip_mm": "evening ကို အိဗ်-နင်း (၂ သံ) ဖတ်ပါ"
+          },
+          {
+            "text": "Maya sat by her bedroom window",
+            "stressed_words": [
+              "Maya",
+              "sat",
+              "bedroom",
+              "window"
+            ],
+            "pause": "/",
+            "intonation": "flat",
+            "tip_mm": "bedroom window ကို တွဲဖတ်ပါ"
+          },
+          {
+            "text": "and looked up at the dark blue sky.",
+            "stressed_words": [
+              "looked",
+              "dark",
+              "blue",
+              "sky"
+            ],
+            "pause": "//",
+            "intonation": "down",
+            "tip_mm": "looked ကို လွတ်ခ်တ် (/t/) သံပိတ်ပါ"
+          }
+        ]
+      },
+      {
+        "text": "She loved counting the bright stars as they began to twinkle one by one.",
+        "phrases": [
+          {
+            "text": "She loved counting the bright stars",
+            "stressed_words": [
+              "loved",
+              "counting",
+              "bright",
+              "stars"
+            ],
+            "pause": "/",
+            "intonation": "up",
+            "tip_mm": "loved ကို လဗ်ဒ် (/d/) ညင်သာစွာပိတ်ပါ"
+          },
+          {
+            "text": "as they began to twinkle",
+            "stressed_words": [
+              "began",
+              "twinkle"
+            ],
+            "pause": "/",
+            "intonation": "up",
+            "tip_mm": "twinkle ကို တွင်း-ကယ်လ် လို့ ဖတ်ပါ"
+          },
+          {
+            "text": "one by one.",
+            "stressed_words": [
+              "one",
+              "one"
+            ],
+            "pause": "//",
+            "intonation": "down",
+            "tip_mm": "အဆုံးသတ် အသံလေးချပါ"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "ancient_city",
+    "title": "Life in an Ancient City",
+    "level": "Elementary (Grade 4-5)",
+    "paragraphs": [
+      "Around seven hundred years ago, the Aztec people made their home in Mexico, with Tenochtitlan as their main city. Builders made everyday houses from wood, while grand palaces and temples were built with stone.",
+      "Outside the city, farmers used helpful tools to plant fruit and vegetables. People also went out to hunt and fish for food.",
+      "At school, boys learned to read and write using picture symbols called hieroglyphics. Girls practiced cooking, sewing colorful clothes with beads, and looking after young children."
+    ]
+  },
+  {
+    "id": "rainy_day_puppy",
+    "title": "Barnaby and the Rainy Puddle",
+    "level": "Starter (Grade 1-2)",
+    "paragraphs": [
+      "Raindrops tapped softly on the yellow umbrella. Barnaby put on his shiny red boots and stepped outside into the garden.",
+      "Splash! He jumped right into a round puddle. A tiny green frog hopped out and winked at him before swimming away."
+    ]
+  }
+]

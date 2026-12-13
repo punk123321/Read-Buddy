@@ -1,0 +1,766 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../core/constants/prompts.dart';
+import '../core/utils/audio_slicer.dart';
+import '../core/utils/text_parser.dart';
+import '../data/models/models.dart';
+import '../data/services/gemini_api_service.dart';
+import '../data/services/local_cache_service.dart';
+import '../data/services/master_audio_engine.dart';
+import '../data/services/offline_services.dart';
+
+enum AudioStatus { needed, preparing, ready, device }
+
+enum PlayKind { none, full, paragraph, sentence }
+
+enum Phase { idle, listening, childTurn, done }
+
+enum WaitMode {
+  auto('✨ အလိုလို'),
+  s3('3s'),
+  s5('5s'),
+  s7('7s'),
+  manual('👆 ကိုယ်တိုင်');
+
+  const WaitMode(this.label);
+  final String label;
+}
+
+class Notice {
+  const Notice(this.message, {this.retry});
+  final String message;
+  final VoidCallback? retry;
+}
+
+class AppController extends ChangeNotifier {
+  AppController._(this.cache, this.api, this.engine, this.device);
+
+  static Future<AppController> create() async {
+    final cache = await LocalCacheService.open();
+    final api = GeminiApiService();
+    final c = AppController._(
+        cache, api, MasterAudioEngine(cache, api), DeviceVoice());
+    await c._load();
+    return c;
+  }
+
+  final LocalCacheService cache;
+  final GeminiApiService api;
+  final MasterAudioEngine engine;
+  final DeviceVoice device;
+
+  final _notices = StreamController<Notice>.broadcast();
+  Stream<Notice> get notices => _notices.stream;
+
+  // Settings
+  String voiceId = 'girl';
+  double speed = 1;
+  double fontSize = 22;
+  bool darkMode = false;
+  bool forceDeviceVoice = false;
+  WaitMode waitMode = WaitMode.auto;
+  bool buildUp = true;
+
+  // Library
+  List<Story> samples = [];
+  List<Story> saved = [];
+  Map<String, dynamic> _samplePhrasing = {};
+  Map<String, dynamic> _words = {};
+  late Story story;
+  late Passage passage;
+
+  // Playback
+  int tab = 0;
+  MasterAudio? _master;
+  final Set<String> _preparing = {};
+  PlayKind playing = PlayKind.none;
+  bool paused = false;
+  int? activeSentence;
+  int? activeParagraph;
+  final progress = ValueNotifier<double>(0);
+
+  // Practice
+  Phase phase = Phase.idle;
+  bool autoAdvancing = false;
+  int repeatIndex = 0;
+  int coachIndex = 0;
+  int turnId = 0;
+  Duration? turnWait;
+  final Set<int> donePhrases = {};
+  Map<int, List<Phrase>> _phrases = {};
+  List<CoachStep> steps = [];
+  bool _phrasingRequested = false;
+
+  // Import
+  String? busyMessage;
+
+  int _session = 0;
+  Completer<void>? _wake;
+
+  VoicePreset get voice => voiceById(voiceId);
+  bool get hasKey => api.apiKey.isNotEmpty;
+  bool get deviceMode => forceDeviceVoice || !hasKey;
+
+  AudioStatus get audioStatus {
+    if (deviceMode) return AudioStatus.device;
+    final key = engine.keyFor(passage, voice);
+    if (_master?.key == key) return AudioStatus.ready;
+    if (_preparing.contains(key)) return AudioStatus.preparing;
+    return AudioStatus.needed;
+  }
+
+  List<Phrase> phrasesOf(int sentence) => _phrases[sentence] ?? const [];
+
+  // ---------------------------------------------------------------- loading
+
+  Future<void> _load() async {
+    final s = await cache.read('settings');
+    if (s is Map) {
+      voiceId = '${s['voice'] ?? voiceId}';
+      speed = (s['speed'] as num?)?.toDouble() ?? speed;
+      fontSize = (s['font'] as num?)?.toDouble() ?? fontSize;
+      darkMode = s['dark'] == true;
+      forceDeviceVoice = s['device'] == true;
+      buildUp = s['buildUp'] != false;
+      waitMode = WaitMode.values.firstWhere((w) => w.name == s['wait'],
+          orElse: () => WaitMode.auto);
+      api.textModel = '${s['textModel'] ?? Models.text}';
+      api.ttsModel = '${s['ttsModel'] ?? Models.tts}';
+    }
+    api.apiKey = await cache.readApiKey();
+
+    final raw = jsonDecode(
+        await rootBundle.loadString('assets/data/sample_stories.json')) as List;
+    samples = [
+      for (final j in raw) Story.fromJson(j as Map<String, dynamic>)
+    ];
+    _samplePhrasing = {
+      'sentences': [
+        for (final j in raw) ...(((j as Map)['precomputed_phrases'] as List?) ?? [])
+      ]
+    };
+
+    final list = await cache.read('stories');
+    if (list is List) {
+      saved = [
+        for (final j in list) Story.fromJson(Map<String, dynamic>.from(j as Map))
+      ];
+    }
+    final words = await cache.read('words');
+    if (words is Map) _words = Map<String, dynamic>.from(words);
+
+    final last = await cache.read('current');
+    await openStory(last is Map
+        ? Story.fromJson(Map<String, dynamic>.from(last))
+        : samples.first);
+  }
+
+  Future<void> _saveSettings() => cache.write('settings', {
+        'voice': voiceId,
+        'speed': speed,
+        'font': fontSize,
+        'dark': darkMode,
+        'device': forceDeviceVoice,
+        'buildUp': buildUp,
+        'wait': waitMode.name,
+        'textModel': api.textModel,
+        'ttsModel': api.ttsModel,
+      });
+
+  Future<void> openStory(Story next) async {
+    final parsed = parsePassage(next.text);
+    if (parsed.sentences.isEmpty) {
+      _notices.add(const Notice('အင်္ဂလိပ်စာ မတွေ့ပါ'));
+      return;
+    }
+    _newSession();
+    story = next;
+    passage = parsed;
+    _master = null;
+    repeatIndex = 0;
+    coachIndex = 0;
+    donePhrases.clear();
+    _phrasingRequested = false;
+    _phrases = {
+      for (final s in passage.sentences) s.index: heuristicPhrases(s.text)
+    };
+    _mergePhrasing(_samplePhrasing);
+    notifyListeners();
+    await cache.write('current', next.toJson());
+    await _refreshCached();
+    if (tab == 1) unawaited(_loadPhrasing());
+  }
+
+  Future<void> addText(String text) async {
+    final clean = text.trim();
+    if (!RegExp('[A-Za-z]').hasMatch(clean)) {
+      _notices.add(const Notice('အင်္ဂလိပ်စာ မတွေ့ပါ'));
+      return;
+    }
+    final words = clean.split(RegExp(r'\s+'));
+    final item = Story(
+      id: LocalCacheService.hashKey(clean, 'story'),
+      title: '${words.take(4).join(' ')}${words.length > 4 ? '…' : ''}',
+      level: '',
+      text: clean,
+    );
+    saved = [item, ...saved.where((s) => s.id != item.id)].take(30).toList();
+    await cache.write('stories', [for (final s in saved) s.toJson()]);
+    await openStory(item);
+  }
+
+  Future<void> removeStory(Story item) async {
+    saved = saved.where((s) => s.id != item.id).toList();
+    notifyListeners();
+    await cache.write('stories', [for (final s in saved) s.toJson()]);
+  }
+
+  Future<bool> hasOfflineAudio(Story s) async =>
+      await engine.cached(parsePassage(s.text), voice) != null;
+
+  Future<void> importImage(String path, String? mimeType) async {
+    if (busyMessage != null) return;
+    _newSession();
+    busyMessage = '📷 စာရွက်ဖတ်နေပါတယ်...';
+    notifyListeners();
+    try {
+      String text;
+      if (deviceMode) {
+        text = await recognizeOffline(path);
+      } else {
+        try {
+          final lower = path.toLowerCase();
+          final type = mimeType ??
+              (lower.endsWith('.png')
+                  ? 'image/png'
+                  : lower.endsWith('.webp')
+                      ? 'image/webp'
+                      : 'image/jpeg');
+          text = await api.extractPassage(await File(path).readAsBytes(), type);
+        } on ApiException catch (e) {
+          if (!e.isNetwork) rethrow;
+          text = await recognizeOffline(path);
+        }
+      }
+      await addText(text);
+    } on ApiException catch (e) {
+      _notices.add(Notice(e.messageMm,
+          retry: () => unawaited(importImage(path, mimeType))));
+    } catch (_) {
+      _notices.add(Notice('ဓာတ်ပုံ ဖတ်မရပါ',
+          retry: () => unawaited(importImage(path, mimeType))));
+    } finally {
+      busyMessage = null;
+      notifyListeners();
+    }
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  Future<void> setVoice(String id) async {
+    if (id == voiceId) return;
+    _newSession();
+    voiceId = id;
+    _master = null;
+    notifyListeners();
+    await _saveSettings();
+    await _refreshCached();
+  }
+
+  /// Applies to whatever is playing right now.
+  void setSpeed(double value) {
+    speed = (value.clamp(0.6, 1.8) * 20).round() / 20;
+    notifyListeners();
+    unawaited(engine.setSpeed(speed));
+    unawaited(_saveSettings());
+  }
+
+  void setFontSize(double value) {
+    fontSize = value.clamp(18, 30);
+    notifyListeners();
+    unawaited(_saveSettings());
+  }
+
+  void setWaitMode(WaitMode mode) {
+    waitMode = mode;
+    notifyListeners();
+    unawaited(_saveSettings());
+  }
+
+  void setBuildUp(bool value) {
+    stopAll();
+    final sentence = steps.isEmpty ? 0 : steps[coachIndex].sentence;
+    buildUp = value;
+    donePhrases.clear();
+    _rebuildSteps();
+    coachIndex = _firstStepOf(sentence);
+    notifyListeners();
+    unawaited(_saveSettings());
+  }
+
+  Future<void> saveSettings({
+    required String apiKey,
+    required bool deviceVoice,
+    required bool dark,
+    required String textModel,
+    required String ttsModel,
+  }) async {
+    _newSession();
+    api.apiKey = apiKey.trim();
+    api.textModel = textModel.trim().isEmpty ? Models.text : textModel.trim();
+    api.ttsModel = ttsModel.trim().isEmpty ? Models.tts : ttsModel.trim();
+    forceDeviceVoice = deviceVoice;
+    darkMode = dark;
+    _master = null;
+    _phrasingRequested = false;
+    notifyListeners();
+    await cache.writeApiKey(api.apiKey);
+    await _saveSettings();
+    await _refreshCached();
+  }
+
+  Future<void> clearAudioCache() async {
+    _newSession();
+    _master = null;
+    await cache.clearAudio();
+    notifyListeners();
+  }
+
+  void setTab(int value) {
+    if (value == tab) return;
+    stopAll();
+    tab = value;
+    notifyListeners();
+    if (value == 1) unawaited(_loadPhrasing());
+  }
+
+  // ---------------------------------------------------------------- phrasing
+
+  void _rebuildSteps() {
+    steps = [
+      for (final s in passage.sentences) ...[
+        for (var i = 0; i < phrasesOf(s.index).length; i++)
+          CoachStep(
+              sentence: s.index, phraseIndex: i, phrases: phrasesOf(s.index)),
+        if (buildUp && phrasesOf(s.index).length > 1)
+          CoachStep(
+              sentence: s.index, phraseIndex: -1, phrases: phrasesOf(s.index)),
+      ]
+    ];
+    if (coachIndex >= steps.length) coachIndex = 0;
+  }
+
+  int _firstStepOf(int sentence) {
+    final i = steps.indexWhere((s) => s.sentence == sentence);
+    return i < 0 ? 0 : i;
+  }
+
+  /// Uses model phrasing only where it keeps the sentence's exact wording.
+  void _mergePhrasing(dynamic json) {
+    try {
+      final byKey = <String, List<Phrase>>{};
+      for (final s in (json as Map)['sentences'] as List) {
+        final phrases = [
+          for (final p in (s as Map)['phrases'] as List)
+            Phrase.fromJson(Map<String, dynamic>.from(p as Map))
+        ];
+        final key = alnumKey('${s['text']}');
+        if (alnumKey(phrases.map((p) => p.text).join()) == key) {
+          byKey[key] = phrases;
+        }
+      }
+      for (final s in passage.sentences) {
+        final match = byKey[alnumKey(s.text)];
+        if (match != null) _phrases[s.index] = match;
+      }
+    } catch (_) {
+      // Keep the offline phrasing.
+    }
+    _rebuildSteps();
+  }
+
+  Future<void> _loadPhrasing() async {
+    if (_phrasingRequested) return;
+    _phrasingRequested = true;
+    final target = passage;
+    final key = LocalCacheService.hashKey(target.text, 'phrasing');
+    var json = await cache.readPhrasing(key);
+    if (json == null && !deviceMode) {
+      try {
+        json = await api.analyzePhrasing(target.text);
+        await cache.writePhrasing(key, json as Object);
+      } on ApiException {
+        _phrasingRequested = false;
+        return;
+      }
+    }
+    // Never reshuffle steps under a child who has already started.
+    if (json == null || !identical(target, passage) || phase != Phase.idle) {
+      if (phase != Phase.idle) _phrasingRequested = false;
+      return;
+    }
+    _mergePhrasing(json);
+    coachIndex = 0;
+    donePhrases.clear();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- playback
+
+  int _newSession() {
+    _session++;
+    final wake = _wake;
+    _wake = null;
+    if (wake != null && !wake.isCompleted) wake.complete();
+    unawaited(engine.stop());
+    unawaited(device.stop());
+    playing = PlayKind.none;
+    paused = false;
+    activeSentence = null;
+    activeParagraph = null;
+    progress.value = 0;
+    phase = Phase.idle;
+    autoAdvancing = false;
+    turnWait = null;
+    return _session;
+  }
+
+  void stopAll() {
+    _newSession();
+    notifyListeners();
+  }
+
+  Future<void> _refreshCached() async {
+    if (deviceMode) return;
+    final target = passage;
+    final found = await engine.cached(target, voice);
+    if (found != null && found.key == engine.keyFor(passage, voice)) {
+      _master = found;
+      notifyListeners();
+    }
+  }
+
+  /// Makes sure the master audio exists. False when it could not be prepared.
+  Future<bool> prepareAudio({VoidCallback? retry}) async {
+    if (deviceMode) return true;
+    final key = engine.keyFor(passage, voice);
+    if (_master?.key == key) return true;
+    final target = passage;
+    final preset = voice;
+    _preparing.add(key);
+    notifyListeners();
+    try {
+      final result = await engine.obtain(target, preset);
+      if (result.key != engine.keyFor(passage, voice)) return false;
+      _master = result;
+      return true;
+    } on ApiException catch (e) {
+      _notices.add(Notice(e.messageMm, retry: retry));
+      return false;
+    } catch (_) {
+      _notices.add(Notice('အသံ ပြင်ဆင်မရပါ', retry: retry));
+      return false;
+    } finally {
+      _preparing.remove(key);
+      notifyListeners();
+    }
+  }
+
+  void _setActive(int index) {
+    if (activeSentence == index) return;
+    activeSentence = index;
+    activeParagraph = passage.sentences[index].paragraph;
+    notifyListeners();
+  }
+
+  /// Speaks sentences [from]..[to] inclusive.
+  Future<bool> _speakSentences(int session, int from, int to,
+      {double? rate}) async {
+    if (deviceMode) {
+      for (var i = from; i <= to; i++) {
+        if (session != _session) return false;
+        _setActive(i);
+        progress.value = (i - from) / (to - from + 1);
+        final ok = await device.speak(passage.sentences[i].text,
+            speed: rate ?? speed);
+        if (!ok || session != _session) return false;
+      }
+      progress.value = 1;
+      return true;
+    }
+    final master = _master;
+    if (master == null) return false;
+    final ranges = master.timeline.sentences;
+    final range = TimeRange(ranges[from].startMs, ranges[to].endMs);
+    _setActive(from);
+    final sub = engine.positionMs.listen((ms) {
+      if (session != _session) return;
+      progress.value =
+          ((ms - range.startMs) / range.durationMs).clamp(0.0, 1.0);
+      for (var i = to; i >= from; i--) {
+        if (ms >= ranges[i].startMs + 40) {
+          _setActive(i);
+          break;
+        }
+      }
+    });
+    final ok = await engine.play(master.path,
+        range: range, speed: rate ?? speed);
+    unawaited(sub.cancel());
+    return ok && session == _session;
+  }
+
+  Future<void> _playSpan(PlayKind kind, int from, int to) async {
+    final session = _newSession();
+    playing = kind;
+    notifyListeners();
+    final ready = await prepareAudio(
+        retry: () => unawaited(_playSpan(kind, from, to)));
+    if (session != _session) return;
+    final finished = ready && await _speakSentences(session, from, to);
+    if (session != _session) return;
+    playing = PlayKind.none;
+    activeSentence = null;
+    activeParagraph = null;
+    progress.value = 0;
+    if (finished && kind == PlayKind.full) HapticFeedback.mediumImpact();
+    notifyListeners();
+  }
+
+  Future<void> playAll() =>
+      _playSpan(PlayKind.full, 0, passage.sentences.length - 1);
+
+  Future<void> playParagraph(int index) {
+    final p = passage.paragraphs[index];
+    return _playSpan(
+        PlayKind.paragraph, p.sentences.first.index, p.sentences.last.index);
+  }
+
+  Future<void> playSentence(int index) =>
+      _playSpan(PlayKind.sentence, index, index);
+
+  void togglePause() {
+    if (playing == PlayKind.none) {
+      unawaited(playAll());
+    } else if (deviceMode) {
+      // The device voice cannot pause: stop, then restart that sentence.
+      final last = passage.sentences.length - 1;
+      if (paused) {
+        unawaited(_playSpan(PlayKind.full, activeSentence ?? 0, last));
+      } else {
+        final at = activeSentence ?? 0;
+        _newSession();
+        playing = PlayKind.full;
+        paused = true;
+        activeSentence = at;
+        activeParagraph = passage.sentences[at].paragraph;
+        notifyListeners();
+      }
+    } else if (audioStatus == AudioStatus.ready) {
+      paused = !paused;
+      paused ? unawaited(engine.pause()) : engine.resume();
+      notifyListeners();
+    }
+  }
+
+  // ---------------------------------------------------------------- practice
+
+  Future<void> _sleep(Duration d) async {
+    final wake = Completer<void>();
+    _wake = wake;
+    final timer = Timer(d, () {
+      if (!wake.isCompleted) wake.complete();
+    });
+    await wake.future;
+    timer.cancel();
+  }
+
+  /// Listen, chime, then the child's turn. True when the coach should move on
+  /// by itself.
+  Future<bool> _turn(int session, Future<bool> Function() listen,
+      Duration Function() autoWait) async {
+    phase = Phase.listening;
+    notifyListeners();
+    final heard = await listen();
+    if (session != _session) return false;
+    if (!heard) {
+      phase = Phase.idle;
+      autoAdvancing = false;
+      notifyListeners();
+      return false;
+    }
+    await engine.playChime();
+    if (session != _session) return false;
+    phase = Phase.childTurn;
+    turnId++;
+    turnWait = switch (waitMode) {
+      WaitMode.auto => autoWait(),
+      WaitMode.s3 => const Duration(seconds: 3),
+      WaitMode.s5 => const Duration(seconds: 5),
+      WaitMode.s7 => const Duration(seconds: 7),
+      WaitMode.manual => null,
+    };
+    autoAdvancing = turnWait != null;
+    HapticFeedback.lightImpact();
+    notifyListeners();
+    if (turnWait == null) return false;
+    await _sleep(turnWait!);
+    return session == _session;
+  }
+
+  void _celebrate() {
+    phase = Phase.done;
+    autoAdvancing = false;
+    HapticFeedback.mediumImpact();
+    notifyListeners();
+  }
+
+  Future<void> startRepeat(int index) async {
+    final session = _newSession();
+    if (index >= passage.sentences.length) return _celebrate();
+    var i = index < 0 ? 0 : index;
+    repeatIndex = i;
+    phase = Phase.listening;
+    notifyListeners();
+    final ready =
+        await prepareAudio(retry: () => unawaited(startRepeat(index)));
+    if (session != _session) return;
+    if (!ready) return stopAll();
+
+    while (i < passage.sentences.length) {
+      repeatIndex = i;
+      var spokenMs = passage.sentences[i].text.length * 75;
+      final next = await _turn(session, () {
+        spokenMs = _master?.timeline.sentences[i].durationMs ?? spokenMs;
+        return _speakSentences(session, i, i);
+      }, () {
+        final ms = (spokenMs / speed) * 1.35 + 1200;
+        return Duration(milliseconds: ms.clamp(2200, 9500).round());
+      });
+      if (!next) return;
+      i++;
+    }
+    _celebrate();
+  }
+
+  Future<void> startCoach(int index, {double? rate}) async {
+    final session = _newSession();
+    if (steps.isEmpty) return;
+    if (index >= steps.length) return _celebrate();
+    var i = index < 0 ? 0 : index;
+    coachIndex = i;
+    phase = Phase.listening;
+    notifyListeners();
+    final ready = await prepareAudio(
+        retry: () => unawaited(startCoach(index, rate: rate)));
+    if (session != _session) return;
+    if (!ready) return stopAll();
+
+    var stepRate = rate;
+    while (i < steps.length) {
+      coachIndex = i;
+      final step = steps[i];
+      final useRate = stepRate ?? speed;
+      final spoken = step.isBuildUp
+          ? passage.sentences[step.sentence].text
+          : step.phrase.text;
+      var spokenMs = spoken.length * 75;
+      final next = await _turn(session, () async {
+        final master = _master;
+        if (deviceMode || master == null) {
+          return device.speak(spoken, speed: useRate);
+        }
+        var range = master.timeline.sentences[step.sentence];
+        if (!step.isBuildUp) {
+          range = alignPhrases(master.timeline, range,
+              [for (final p in step.phrases) p.text])[step.phraseIndex];
+        }
+        spokenMs = range.durationMs;
+        return engine.play(master.path, range: range, speed: useRate);
+      }, () {
+        final ms = (spokenMs / useRate) * 1.45 + 1000;
+        return Duration(milliseconds: ms.clamp(2000, 7500).round());
+      });
+      if (session == _session && phase == Phase.childTurn) donePhrases.add(i);
+      if (!next) {
+        if (session == _session) notifyListeners();
+        return;
+      }
+      donePhrases.add(i);
+      stepRate = null;
+      i++;
+    }
+    _celebrate();
+  }
+
+  // ---------------------------------------------------------------- words
+
+  Future<void> speakWord(String word, {bool slow = false}) async {
+    _newSession();
+    notifyListeners();
+    final rate = slow ? 0.72 : 1.0;
+    final preset = voice;
+    final file = cache.audioFile(LocalCacheService.hashKey(
+        word.toLowerCase(), 'word|${preset.id}|${api.ttsModel}'));
+    if (!deviceMode && await file.exists()) {
+      await engine.play(file.path, speed: rate);
+      return;
+    }
+    // Sound now from the device; fetch the nicer voice for next time.
+    if (!deviceMode) unawaited(_cacheWord(word, preset, file));
+    await device.speak(word, speed: rate);
+  }
+
+  final Set<String> _fetchingWords = {};
+
+  Future<void> _cacheWord(String word, VoicePreset preset, File file) async {
+    if (!_fetchingWords.add(file.path)) return;
+    try {
+      final pcm = decodeAudio(await api.synthesize(word, preset));
+      await cache.writeBytes(file, encodeWav(pcm));
+    } catch (_) {
+      // The device voice has already spoken the word.
+    } finally {
+      _fetchingWords.remove(file.path);
+    }
+  }
+
+  Future<WordInfo> lookupWord(String word, String sentence) async {
+    final key = LocalCacheService.hashKey(
+        sentence, 'info|${word.toLowerCase()}');
+    final hit = _words[key];
+    if (hit is Map) return WordInfo.fromJson(Map<String, dynamic>.from(hit));
+    if (forceDeviceVoice) {
+      throw const ApiException(
+          'အော့ဖ်လိုင်းမုဒ်မှာ အဓိပ္ပာယ် မရှာနိုင်ပါ');
+    }
+    final info = await api.lookupWord(word, sentence);
+    _words[key] = info.toJson();
+    await cache.write('words', _words);
+    return info;
+  }
+
+  @override
+  void dispose() {
+    _newSession();
+    engine.dispose();
+    progress.dispose();
+    _notices.close();
+    super.dispose();
+  }
+}
+
+class AppScope extends InheritedNotifier<AppController> {
+  const AppScope(
+      {super.key, required AppController controller, required super.child})
+      : super(notifier: controller);
+
+  static AppController of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}

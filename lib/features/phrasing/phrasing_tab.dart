@@ -28,7 +28,7 @@ class PhrasingTab extends StatelessWidget {
     Widget control(String label, String hint, VoidCallback onTap,
             {Color? color, Color? ink}) =>
         SizedBox(
-          width: 50,
+          width: hint.contains('0.72') ? 62 : 48,
           child: RbButton(
             label: label,
             semanticLabel: hint,
@@ -50,6 +50,14 @@ class PhrasingTab extends StatelessWidget {
           const SizedBox(height: 12),
           Text('အဆင့် ${index + 1} / ${app.steps.length}',
               textAlign: TextAlign.center, style: mm(13, color: c.muted)),
+          Text(
+              app.phrasingLoading
+                  ? '⏳ AI က စကားစု ခွဲနေပါတယ်...'
+                  : app.phrasingFromAi
+                      ? '✨ AI ခွဲထားသော စကားစု'
+                      : '📱 ဖုန်းထဲမှာ ခွဲထားသော စကားစု',
+              textAlign: TextAlign.center,
+              style: mm(12, color: c.muted)),
           const SizedBox(height: 6),
           if (app.phase == Phase.done)
             Celebration(
@@ -67,7 +75,7 @@ class PhrasingTab extends StatelessWidget {
                   : '🔊 စကားစု နားထောင်ပါ',
               turnLabel: step.isBuildUp
                   ? '🗣️ ဝါကျလုံး ပေါင်းဖတ်ပါ!'
-                  : '🗣️ ကလေး လိုက်ဖတ်ပါ!',
+                  : '🗣️ ကလေး စကားစုလိုက်ဖတ်ပါ!',
               child: Column(
                 children: [
                   if (step.isBuildUp)
@@ -109,7 +117,7 @@ class PhrasingTab extends StatelessWidget {
               const SizedBox(width: 6),
               control('🔁', 'ပြန်ဖတ်', () => app.startCoach(index)),
               const SizedBox(width: 6),
-              control('🐢', 'ဖြည်းဖြည်း 0.72x',
+              control('🐢 0.72x', 'ဖြည်းဖြည်း 0.72x',
                   () => app.startCoach(index, rate: 0.72)),
               const SizedBox(width: 6),
               control('⏭️', 'နောက်အဆင့်', () => app.startCoach(index + 1),

@@ -95,7 +95,10 @@ class AppController extends ChangeNotifier {
   final Set<int> donePhrases = {};
   Map<int, List<Phrase>> _phrases = {};
   List<CoachStep> steps = [];
-  bool _phrasingRequested = false;
+  /// True once the model's phrasing is in use; until then it is the local split.
+  bool phrasingFromAi = false;
+  Future<void>? _phrasingJob;
+  bool get phrasingLoading => _phrasingJob != null;
 
   // Import
   String? busyMessage;
@@ -186,7 +189,8 @@ class AppController extends ChangeNotifier {
     repeatIndex = 0;
     coachIndex = 0;
     donePhrases.clear();
-    _phrasingRequested = false;
+    phrasingFromAi = false;
+    _phrasingJob = null;
     _phrases = {
       for (final s in passage.sentences) s.index: heuristicPhrases(s.text)
     };
@@ -194,7 +198,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     await cache.write('current', next.toJson());
     await _refreshCached();
-    if (tab == 1) unawaited(_loadPhrasing());
+    if (tab == 1) unawaited(ensurePhrasing());
   }
 
   Future<void> addText(String text) async {
@@ -318,11 +322,11 @@ class AppController extends ChangeNotifier {
     forceDeviceVoice = deviceVoice;
     darkMode = dark;
     _master = null;
-    _phrasingRequested = false;
     notifyListeners();
     await cache.writeApiKey(api.apiKey);
     await _saveSettings();
     await _refreshCached();
+    if (tab == 1) unawaited(ensurePhrasing());
   }
 
   Future<void> clearAudioCache() async {
@@ -337,7 +341,7 @@ class AppController extends ChangeNotifier {
     stopAll();
     tab = value;
     notifyListeners();
-    if (value == 1) unawaited(_loadPhrasing());
+    if (value == 1) unawaited(ensurePhrasing());
   }
 
   // ---------------------------------------------------------------- phrasing
@@ -385,30 +389,51 @@ class AppController extends ChangeNotifier {
     _rebuildSteps();
   }
 
-  Future<void> _loadPhrasing() async {
-    if (_phrasingRequested) return;
-    _phrasingRequested = true;
-    final target = passage;
-    final key = LocalCacheService.hashKey(target.text, 'phrasing');
-    var json = await cache.readPhrasing(key);
-    if (json == null && !deviceMode) {
-      try {
-        json = await api.analyzePhrasing(target.text);
-        await cache.writePhrasing(key, json as Object);
-      } on ApiException {
-        _phrasingRequested = false;
+  /// Loads the model's phrasing from disk, or asks for it once per passage.
+  /// The local split is what remains when offline.
+  Future<void> ensurePhrasing() {
+    if (phrasingFromAi) return Future.value();
+    final running = _phrasingJob;
+    if (running != null) return running;
+    late final Future<void> job;
+    job = _fetchPhrasing(passage).whenComplete(() {
+      if (identical(_phrasingJob, job)) {
+        _phrasingJob = null;
+        notifyListeners();
+      }
+    });
+    _phrasingJob = job;
+    notifyListeners();
+    return job;
+  }
+
+  Future<void> _fetchPhrasing(Passage target) async {
+    try {
+      final key = LocalCacheService.hashKey(target.text, 'phrasing');
+      var json = await cache.readPhrasing(key);
+      if (json == null) {
+        if (deviceMode) return;
+        final fresh = await api.analyzePhrasing(target.text);
+        await cache.writePhrasing(key, fresh);
+        json = fresh;
+      }
+      // Never reshuffle steps under a child who is practising them; the
+      // saved result is applied the next time.
+      if (!identical(target, passage) || (tab == 1 && phase != Phase.idle)) {
         return;
       }
+      final sentence = steps.isEmpty ? 0 : steps[coachIndex].sentence;
+      _mergePhrasing(json);
+      phrasingFromAi = true;
+      coachIndex = _firstStepOf(sentence);
+      donePhrases.clear();
+    } on ApiException catch (e) {
+      _notices.add(Notice('စကားစု ခွဲမရပါ။ ${e.messageMm}',
+          retry: () => unawaited(ensurePhrasing())));
+    } catch (_) {
+      _notices.add(Notice('စကားစု ခွဲမရပါ',
+          retry: () => unawaited(ensurePhrasing())));
     }
-    // Never reshuffle steps under a child who has already started.
-    if (json == null || !identical(target, passage) || phase != Phase.idle) {
-      if (phase != Phase.idle) _phrasingRequested = false;
-      return;
-    }
-    _mergePhrasing(json);
-    coachIndex = 0;
-    donePhrases.clear();
-    notifyListeners();
   }
 
   // ---------------------------------------------------------------- playback
@@ -453,6 +478,7 @@ class AppController extends ChangeNotifier {
     if (_master?.key == key) return true;
     final target = passage;
     final preset = voice;
+    unawaited(ensurePhrasing());
     _preparing.add(key);
     notifyListeners();
     try {
@@ -655,10 +681,18 @@ class AppController extends ChangeNotifier {
     if (index >= steps.length) return _celebrate();
     var i = index < 0 ? 0 : index;
     coachIndex = i;
+    final sentence = steps[i].sentence;
+    final before = steps;
+    final audio = prepareAudio(
+        retry: () => unawaited(startCoach(index, rate: rate)));
+    // The model's chunks come first; wait for them before the lesson starts.
+    if (!deviceMode) await ensurePhrasing();
+    if (session != _session) return;
+    if (!identical(before, steps)) i = _firstStepOf(sentence);
+    coachIndex = i;
     phase = Phase.listening;
     notifyListeners();
-    final ready = await prepareAudio(
-        retry: () => unawaited(startCoach(index, rate: rate)));
+    final ready = await audio;
     if (session != _session) return;
     if (!ready) return stopAll();
 

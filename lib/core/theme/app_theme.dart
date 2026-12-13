@@ -89,11 +89,13 @@ extension RbContext on BuildContext {
   RbColors get rb => Theme.of(this).extension<RbColors>()!;
 }
 
-/// Burmese UI text. The tall line height keeps stacked marks from clipping.
-TextStyle mm(double size,
-        {FontWeight weight = FontWeight.w400,
-        Color? color,
-        double height = 1.6}) =>
+/// Burmese UI text with tall line height so stacked marks never clip.
+TextStyle mm(
+  double size, {
+  FontWeight weight = FontWeight.w400,
+  Color? color,
+  double height = 1.6,
+}) =>
     TextStyle(
       fontFamily: 'NotoSansMyanmar',
       fontFamilyFallback: const ['Nunito'],
@@ -103,11 +105,13 @@ TextStyle mm(double size,
       height: height,
     );
 
-/// English reading text.
-TextStyle en(double size,
-        {FontWeight weight = FontWeight.w700,
-        Color? color,
-        double height = 1.8}) =>
+/// Rounded kid-friendly English reading text.
+TextStyle en(
+  double size, {
+  FontWeight weight = FontWeight.w700,
+  Color? color,
+  double height = 1.8,
+}) =>
     TextStyle(
       fontFamily: 'Nunito',
       fontFamilyFallback: const ['NotoSansMyanmar'],
@@ -152,12 +156,14 @@ ThemeData buildTheme(bool dark) {
       surfaceTintColor: Colors.transparent,
       indicatorColor: c.primarySoft,
       height: 76,
-      labelTextStyle: WidgetStateProperty.resolveWith((states) => mm(12,
-          weight: states.contains(WidgetState.selected)
-              ? FontWeight.w700
-              : FontWeight.w400,
-          color: states.contains(WidgetState.selected) ? c.primary : c.muted,
-          height: 1.55)),
+      labelTextStyle: WidgetStateProperty.resolveWith((states) => mm(
+            12,
+            weight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w400,
+            color: states.contains(WidgetState.selected) ? c.primary : c.muted,
+            height: 1.55,
+          )),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,

@@ -53,7 +53,6 @@ String cleanWord(String token) => token
 String alnumKey(String s) =>
     s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
-/// Words that usually open a new meaning group.
 const _openers = {
   'and', 'but', 'or', 'because', 'when', 'while', 'where', 'as', 'so', 'if',
   'who', 'which', 'that', 'with', 'without', 'in', 'on', 'at', 'to', 'from',
@@ -66,7 +65,6 @@ List<List<String>> _chunks(List<String> words) {
   for (var i = 0; i < words.length; i++) {
     final left = words.length - i;
     final word = cleanWord(words[i]).toLowerCase();
-    // Break before an opener, never leaving a single word on either side.
     final natural = current.length >= 2 && left >= 2 && _openers.contains(word);
     final tooLong = current.length >= 5 && left >= 2;
     if (natural || tooLong) {
@@ -116,8 +114,11 @@ List<Phrase> heuristicPhrases(String sentence) {
             .toList(),
         pause: i == chunks.length - 1 ? '//' : '/',
         intonation: i < chunks.length - 1 || question ? 'up' : 'down',
-        tipMm: _tip(chunks[i],
-            last: i == chunks.length - 1, question: question),
+        tipMm: _tip(
+          chunks[i],
+          last: i == chunks.length - 1,
+          question: question,
+        ),
       )
   ];
 }

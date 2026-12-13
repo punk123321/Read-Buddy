@@ -31,17 +31,28 @@ class _WordTabState extends State<WordTab> {
     final app = AppScope.of(context);
     final c = context.rb;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+    return WarmCard(
+      padding: const EdgeInsets.all(14),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('🔤 မသိတဲ့ စကားလုံးကို နှိပ်ပါ',
-              textAlign: TextAlign.center, style: mm(13, color: c.muted)),
-          const SizedBox(height: 8),
+          Text(
+            '🔤 မသိတဲ့စကားလုံးကို နှိပ်ပြီး အသံထွက်နဲ့ မြန်မာအဓိပ္ပာယ် ကြည့်ပါ',
+            style: mm(13, weight: FontWeight.w700, color: c.muted),
+          ),
+          const SizedBox(height: 10),
           for (final p in app.passage.paragraphs)
             Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: WarmCard(
+              padding: EdgeInsets.only(
+                bottom: p == app.passage.paragraphs.last ? 0 : 10,
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: c.surfaceWarm,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: c.border, width: 1.5),
+                ),
                 child: Wrap(
                   spacing: 4,
                   runSpacing: 6,
@@ -67,7 +78,7 @@ class _WordTabState extends State<WordTab> {
       key: ValueKey(id),
       onTap: clean.isEmpty ? null : () => _open(id, clean, sentence),
       child: Container(
-        constraints: const BoxConstraints(minHeight: 48, minWidth: 36),
+        constraints: const BoxConstraints(minHeight: 42, minWidth: 32),
         padding: const EdgeInsets.symmetric(horizontal: 3),
         decoration: BoxDecoration(
           color: selected ? c.purpleSoft : Colors.transparent,
@@ -78,12 +89,16 @@ class _WordTabState extends State<WordTab> {
           heightFactor: 1,
           child: CustomPaint(
             foregroundPainter:
-                _Dotted(selected ? c.purple : c.muted.withAlpha(110)),
-            child: Text(token,
-                style: en(app.fontSize,
-                    weight: FontWeight.w600,
-                    color: selected ? c.purple : c.text,
-                    height: 1.6)),
+                _Dotted(selected ? c.purple : c.muted.withAlpha(120)),
+            child: Text(
+              token,
+              style: en(
+                app.fontSize,
+                weight: FontWeight.w600,
+                color: selected ? c.purple : c.text,
+                height: 1.55,
+              ),
+            ),
           ),
         ),
       ),

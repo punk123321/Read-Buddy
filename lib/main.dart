@@ -63,7 +63,9 @@ class _ReadBuddyAppState extends State<ReadBuddyApp> {
                 debugShowCheckedModeBanner: false,
                 theme: app.darkMode ? _dark : _light,
                 builder: (context, child) => MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.3, child: child!),
+                  maxScaleFactor: 1.3,
+                  child: child!,
+                ),
                 home: const HomeShell(),
               ),
             ),

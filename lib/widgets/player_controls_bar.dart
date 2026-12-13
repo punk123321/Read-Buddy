@@ -6,71 +6,214 @@ import '../core/theme/app_theme.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
 
-/// Voice, speed, readiness and text size in one scrolling strip.
-class QuickStrip extends StatelessWidget {
-  const QuickStrip({super.key});
+/// Web-style all-in-one Voice, Speed, Font Size, and Master Playback card.
+/// Every control is visible and 1-tap accessible directly on the page.
+class VoiceSpeedControlCard extends StatelessWidget {
+  const VoiceSpeedControlCard({super.key});
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.rb;
+    final status = app.audioStatus;
+    final active = app.playing != PlayKind.none;
 
-    Widget chip(String label, VoidCallback? onTap,
-            {Color? fill, Color? ink, String? hint}) =>
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: Semantics(
-            label: hint,
-            child: PressScale(
-              onTap: onTap,
-              child: Container(
-                height: 48,
-                constraints: const BoxConstraints(minWidth: 48),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: fill ?? c.surface,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: c.border, width: 1.5),
+    final String playLabel;
+    VoidCallback? playAction;
+    if (status == AudioStatus.preparing) {
+      playLabel = '⏳ အသံပြင်နေ...';
+    } else if (active && !app.paused) {
+      playLabel = '⏸️ ခဏရပ်';
+      playAction = app.togglePause;
+    } else if (active) {
+      playLabel = '▶️ ဆက်ဖတ်';
+      playAction = app.togglePause;
+    } else {
+      playLabel = '▶️ တစ်ပုဒ်လုံးဖတ်';
+      playAction = () => app.playAll();
+    }
+
+    final preloadLabel = switch (status) {
+      AudioStatus.ready => '✅ အသံရပြီ',
+      AudioStatus.preparing => '⏳ ယူနေ...',
+      AudioStatus.device => '📱 ဖုန်းအသံ',
+      AudioStatus.needed => '🎙️ အသံအရင်ယူ',
+    };
+
+    return WarmCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 4-Column Voice Grid (matches Web .voice-grid)
+          Row(
+            children: [
+              for (var i = 0; i < voicePresets.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                  child: _VoiceTile(
+                    preset: voicePresets[i],
+                    selected: voicePresets[i].id == app.voiceId,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      app.setVoice(voicePresets[i].id);
+                    },
+                  ),
                 ),
-                child: Center(
-                  widthFactor: 1,
-                  child: Text(label,
-                      style: mm(13,
-                          weight: FontWeight.w700, color: ink ?? c.text)),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Speed Preset Pills + Live Badge (matches Web .speed-row)
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (icon, value) in const [
+                        ('🐢', 0.75),
+                        ('🐰', 1.0),
+                        ('🦊', 1.25),
+                        ('🚀', 1.5),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: _SpeedPill(
+                            label: '$icon ${_speedLabel(value)}',
+                            selected: (app.speed - value).abs() < 0.01,
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              app.setSpeed(value);
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: c.blueSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${app.speed.toStringAsFixed(2)}x',
+                  style: en(
+                    13,
+                    weight: FontWeight.w800,
+                    color: c.blue,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+
+          // Speed Slider + A- / A+ Buttons (matches Web .slider-wrap)
+          Row(
+            children: [
+              Text('0.6x', style: en(11, color: c.muted, height: 1.2)),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 4,
+                    thumbShape:
+                        const RoundSliderThumbShape(enabledThumbRadius: 8),
+                    overlayShape:
+                        const RoundSliderOverlayShape(overlayRadius: 16),
+                  ),
+                  child: Slider(
+                    value: app.speed,
+                    min: 0.6,
+                    max: 1.8,
+                    divisions: 24,
+                    activeColor: c.primary,
+                    inactiveColor: c.border,
+                    onChanged: app.setSpeed,
+                  ),
+                ),
+              ),
+              Text('1.8x', style: en(11, color: c.muted, height: 1.2)),
+              const SizedBox(width: 6),
+              _MiniIconBtn(
+                label: 'A−',
+                hint: 'စာလုံးသေးရန်',
+                onTap: () => app.setFontSize(app.fontSize - 2),
+              ),
+              const SizedBox(width: 4),
+              _MiniIconBtn(
+                label: 'A+',
+                hint: 'စာလုံးကြီးရန်',
+                onTap: () => app.setFontSize(app.fontSize + 2),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // Master Playback Row (matches Web .controls-row)
+          Row(
+            children: [
+              SizedBox(
+                width: 112,
+                child: RbButton(
+                  label: preloadLabel,
+                  height: 48,
+                  fontSize: 12,
+                  color: status == AudioStatus.ready ? c.greenSoft : c.blue,
+                  foreground:
+                      status == AudioStatus.ready ? c.green : Colors.white,
+                  onTap: status == AudioStatus.needed
+                      ? () => app.prepareAudio()
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: RbButton(
+                  label: playLabel,
+                  height: 48,
+                  fontSize: 14,
+                  onTap: playAction,
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 48,
+                child: RbButton(
+                  label: '⏹️',
+                  semanticLabel: 'ရပ်ရန်',
+                  height: 48,
+                  color: c.coralSoft,
+                  foreground: c.coral,
+                  onTap: app.stopAll,
+                ),
+              ),
+            ],
+          ),
+
+          // Subtle Progress Bar when playing full story/paragraph
+          if (active) ...[
+            const SizedBox(height: 8),
+            ValueListenableBuilder<double>(
+              valueListenable: app.progress,
+              builder: (_, v, __) => ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: v,
+                  minHeight: 5,
+                  color: c.primary,
+                  backgroundColor: c.border,
                 ),
               ),
             ),
-          ),
-        );
-
-    final (statusLabel, statusFill, statusInk) = switch (app.audioStatus) {
-      AudioStatus.ready => ('● အဆင်သင့်', c.greenSoft, c.green),
-      AudioStatus.preparing => ('⏳ ပြင်နေသည်', c.blueSoft, c.blue),
-      AudioStatus.needed => ('🎙️ အသံပြင်ရန်', c.surface, c.muted),
-      AudioStatus.device => ('📱 ဖုန်းစနစ်အသံ', c.amberSoft, c.amber),
-    };
-
-    return SizedBox(
-      height: 60,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
-        children: [
-          chip('${app.voice.emoji} ${app.voice.labelMm} ▾',
-              () => _voiceSheet(context)),
-          chip('⚡ ${_speedLabel(app.speed)} ▾', () => _speedSheet(context)),
-          chip(
-            statusLabel,
-            app.audioStatus == AudioStatus.needed
-                ? () => app.prepareAudio()
-                : null,
-            fill: statusFill,
-            ink: statusInk,
-          ),
-          chip('A−', () => app.setFontSize(app.fontSize - 2),
-              hint: 'စာလုံးသေးရန်'),
-          chip('A+', () => app.setFontSize(app.fontSize + 2),
-              hint: 'စာလုံးကြီးရန်'),
+          ],
         ],
       ),
     );
@@ -80,97 +223,129 @@ class QuickStrip extends StatelessWidget {
 String _speedLabel(double v) =>
     '${v.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '')}x';
 
-void _voiceSheet(BuildContext context) {
-  final app = AppScope.of(context);
-  showRbSheet<void>(context, (ctx) {
-    final c = ctx.rb;
-    Widget tile(VoicePreset v) => Expanded(
-          child: PressScale(
-            onTap: () {
-              HapticFeedback.selectionClick();
-              app.setVoice(v.id);
-              Navigator.pop(ctx);
-            },
-            child: Container(
-              margin: const EdgeInsets.all(5),
-              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-              decoration: BoxDecoration(
-                color: v.id == app.voiceId ? c.primarySoft : c.surface,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                    color: v.id == app.voiceId ? c.primary : c.border,
-                    width: 2),
-              ),
-              child: Column(
-                children: [
-                  Text(v.emoji, style: const TextStyle(fontSize: 36)),
-                  Text(v.labelMm,
-                      textAlign: TextAlign.center,
-                      style: mm(14, weight: FontWeight.w700, color: c.text)),
-                  Text(v.labelEn, style: en(12, color: c.muted)),
-                ],
+class _VoiceTile extends StatelessWidget {
+  const _VoiceTile({
+    required this.preset,
+    required this.selected,
+    required this.onTap,
+  });
+  final VoicePreset preset;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rb;
+    return PressScale(
+      onTap: onTap,
+      child: Container(
+        height: 58,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected ? c.primarySoft : c.surface,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(
+            color: selected ? c.primary : c.border,
+            width: selected ? 2 : 1.5,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(preset.emoji, style: const TextStyle(fontSize: 18)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                preset.labelMm,
+                maxLines: 1,
+                style: mm(
+                  11,
+                  weight: FontWeight.w700,
+                  color: selected ? c.primary : c.text,
+                  height: 1.4,
+                ),
               ),
             ),
-          ),
-        );
-    return Column(
-      children: [
-        Text('အသံရွေးပါ',
-            style: mm(18, weight: FontWeight.w700, color: c.text)),
-        const SizedBox(height: 8),
-        Row(children: [tile(voicePresets[0]), tile(voicePresets[1])]),
-        Row(children: [tile(voicePresets[2]), tile(voicePresets[3])]),
-      ],
-    );
-  });
-}
-
-void _speedSheet(BuildContext context) {
-  final app = AppScope.of(context);
-  showRbSheet<void>(context, (ctx) {
-    final c = ctx.rb;
-    return ListenableBuilder(
-      listenable: app,
-      builder: (_, __) => Column(
-        children: [
-          Text('အမြန်နှုန်း  ${app.speed.toStringAsFixed(2)}x',
-              style: mm(18, weight: FontWeight.w700, color: c.text)),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              for (final (icon, value) in const [
-                ('🐢', 0.75),
-                ('🐰', 1.0),
-                ('🦊', 1.25),
-                ('🚀', 1.5),
-              ])
-                SizedBox(
-                  width: 112,
-                  child: RbButton(
-                    label: '$icon ${_speedLabel(value)}',
-                    color: app.speed == value ? c.blue : c.surfaceWarm,
-                    foreground: app.speed == value ? Colors.white : c.text,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      app.setSpeed(value);
-                    },
-                  ),
-                ),
-            ],
-          ),
-          Slider(
-            value: app.speed,
-            min: 0.6,
-            max: 1.8,
-            divisions: 24,
-            label: '${app.speed.toStringAsFixed(2)}x',
-            onChanged: app.setSpeed,
-          ),
-        ],
+          ],
+        ),
       ),
     );
+  }
+}
+
+class _SpeedPill extends StatelessWidget {
+  const _SpeedPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
   });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rb;
+    return PressScale(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: selected ? c.blue : c.surface,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected ? c.blue : c.border,
+            width: 1.5,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: en(
+            12,
+            weight: FontWeight.w700,
+            color: selected ? Colors.white : c.text,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniIconBtn extends StatelessWidget {
+  const _MiniIconBtn({
+    required this.label,
+    required this.hint,
+    required this.onTap,
+  });
+  final String label;
+  final String hint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rb;
+    return Semantics(
+      label: hint,
+      child: PressScale(
+        onTap: onTap,
+        child: Container(
+          width: 38,
+          height: 36,
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.border, width: 1.5),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: en(12, weight: FontWeight.w800, color: c.text, height: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
 }

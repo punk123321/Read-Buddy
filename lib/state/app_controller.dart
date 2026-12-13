@@ -46,7 +46,11 @@ class AppController extends ChangeNotifier {
     final cache = await LocalCacheService.open();
     final api = GeminiApiService();
     final c = AppController._(
-        cache, api, MasterAudioEngine(cache, api), DeviceVoice());
+      cache,
+      api,
+      MasterAudioEngine(cache, api),
+      DeviceVoice(),
+    );
     await c._load();
     return c;
   }
@@ -96,7 +100,6 @@ class AppController extends ChangeNotifier {
   final Set<int> donePhrases = {};
   Map<int, List<Phrase>> _phrases = {};
   List<CoachStep> steps = [];
-  /// True once the model's phrasing is in use; until then it is the local split.
   bool phrasingFromAi = false;
   Future<void>? _phrasingJob;
   bool get phrasingLoading => _phrasingJob != null;
@@ -109,10 +112,9 @@ class AppController extends ChangeNotifier {
 
   VoicePreset get voice => voiceById(voiceId);
   bool get hasKey => api.apiKey.isNotEmpty;
-  /// Whether the Gemini API may be used. Everything also works without it.
   bool get aiOnline => hasKey && !forceDeviceVoice;
 
-  /// Last resort: the phone's own voice, if the bundled model cannot run.
+  /// Emergency fallback only if bundled KittenTTS fails on a device.
   bool get deviceMode => _localFailed && !aiOnline;
   bool _localFailed = false;
   Glossary _glossary = Glossary(const {});
@@ -138,10 +140,12 @@ class AppController extends ChangeNotifier {
       darkMode = s['dark'] == true;
       forceDeviceVoice = s['device'] == true;
       buildUp = s['buildUp'] != false;
-      waitMode = WaitMode.values.firstWhere((w) => w.name == s['wait'],
-          orElse: () => WaitMode.auto);
-      api.textModel = '${s['textModel'] ?? Models.text}';
-      api.ttsModel = '${s['ttsModel'] ?? Models.tts}';
+      waitMode = WaitMode.values.firstWhere(
+        (w) => w.name == s['wait'],
+        orElse: () => WaitMode.auto,
+      );
+      api.textModel = Models.normalizeText(s['textModel'] as String?);
+      api.ttsModel = Models.normalizeTts(s['ttsModel'] as String?);
     }
     api.apiKey = await cache.readApiKey();
     engine.local = !aiOnline;
@@ -149,29 +153,34 @@ class AppController extends ChangeNotifier {
         Glossary.parse(await rootBundle.loadString('assets/data/glossary.txt'));
 
     final raw = jsonDecode(
-        await rootBundle.loadString('assets/data/sample_stories.json')) as List;
+      await rootBundle.loadString('assets/data/sample_stories.json'),
+    ) as List;
     samples = [
       for (final j in raw) Story.fromJson(j as Map<String, dynamic>)
     ];
     _samplePhrasing = {
       'sentences': [
-        for (final j in raw) ...(((j as Map)['precomputed_phrases'] as List?) ?? [])
+        for (final j in raw)
+          ...(((j as Map)['precomputed_phrases'] as List?) ?? [])
       ]
     };
 
     final list = await cache.read('stories');
     if (list is List) {
       saved = [
-        for (final j in list) Story.fromJson(Map<String, dynamic>.from(j as Map))
+        for (final j in list)
+          Story.fromJson(Map<String, dynamic>.from(j as Map))
       ];
     }
     final words = await cache.read('words');
     if (words is Map) _words = Map<String, dynamic>.from(words);
 
     final last = await cache.read('current');
-    await openStory(last is Map
-        ? Story.fromJson(Map<String, dynamic>.from(last))
-        : samples.first);
+    await openStory(
+      last is Map
+          ? Story.fromJson(Map<String, dynamic>.from(last))
+          : samples.first,
+    );
   }
 
   Future<void> _saveSettings() => cache.write('settings', {
@@ -206,9 +215,22 @@ class AppController extends ChangeNotifier {
     };
     _mergePhrasing(_samplePhrasing);
     notifyListeners();
+
     await cache.write('current', next.toJson());
+
+    // Immediately restore cached AI phrasing from disk (zero network, zero flicker)
+    final pKey = LocalCacheService.hashKey(parsed.text, 'phrasing');
+    final savedPhrasing = await cache.readPhrasing(pKey);
+    if (savedPhrasing != null && identical(parsed, passage)) {
+      _mergePhrasing(savedPhrasing);
+      phrasingFromAi = true;
+      notifyListeners();
+    }
+
     await _refreshCached();
-    if (tab == 1) unawaited(ensurePhrasing());
+    if (tab == 1 && !phrasingFromAi && aiOnline) {
+      unawaited(ensurePhrasing());
+    }
   }
 
   Future<void> addText(String text) async {
@@ -264,11 +286,15 @@ class AppController extends ChangeNotifier {
       }
       await addText(text);
     } on ApiException catch (e) {
-      _notices.add(Notice(e.messageMm,
-          retry: () => unawaited(importImage(path, mimeType))));
+      _notices.add(Notice(
+        e.messageMm,
+        retry: () => unawaited(importImage(path, mimeType)),
+      ));
     } catch (_) {
-      _notices.add(Notice('ဓာတ်ပုံ ဖတ်မရပါ',
-          retry: () => unawaited(importImage(path, mimeType))));
+      _notices.add(Notice(
+        'ဓာတ်ပုံ ဖတ်မရပါ',
+        retry: () => unawaited(importImage(path, mimeType)),
+      ));
     } finally {
       busyMessage = null;
       notifyListeners();
@@ -287,7 +313,6 @@ class AppController extends ChangeNotifier {
     await _refreshCached();
   }
 
-  /// Applies to whatever is playing right now.
   void setSpeed(double value) {
     speed = (value.clamp(0.6, 1.8) * 20).round() / 20;
     notifyListeners();
@@ -297,6 +322,12 @@ class AppController extends ChangeNotifier {
 
   void setFontSize(double value) {
     fontSize = value.clamp(18, 30);
+    notifyListeners();
+    unawaited(_saveSettings());
+  }
+
+  void toggleDarkMode() {
+    darkMode = !darkMode;
     notifyListeners();
     unawaited(_saveSettings());
   }
@@ -327,8 +358,8 @@ class AppController extends ChangeNotifier {
   }) async {
     _newSession();
     api.apiKey = apiKey.trim();
-    api.textModel = textModel.trim().isEmpty ? Models.text : textModel.trim();
-    api.ttsModel = ttsModel.trim().isEmpty ? Models.tts : ttsModel.trim();
+    api.textModel = Models.normalizeText(textModel);
+    api.ttsModel = Models.normalizeTts(ttsModel);
     forceDeviceVoice = deviceVoice;
     engine.local = !aiOnline;
     _localFailed = false;
@@ -338,7 +369,9 @@ class AppController extends ChangeNotifier {
     await cache.writeApiKey(api.apiKey);
     await _saveSettings();
     await _refreshCached();
-    if (tab == 1) unawaited(ensurePhrasing());
+    if (tab == 1 && aiOnline && !phrasingFromAi) {
+      unawaited(ensurePhrasing());
+    }
   }
 
   Future<void> clearAudioCache() async {
@@ -353,7 +386,9 @@ class AppController extends ChangeNotifier {
     stopAll();
     tab = value;
     notifyListeners();
-    if (value == 1) unawaited(ensurePhrasing());
+    if (value == 1 && !phrasingFromAi && aiOnline) {
+      unawaited(ensurePhrasing());
+    }
   }
 
   // ---------------------------------------------------------------- phrasing
@@ -363,10 +398,16 @@ class AppController extends ChangeNotifier {
       for (final s in passage.sentences) ...[
         for (var i = 0; i < phrasesOf(s.index).length; i++)
           CoachStep(
-              sentence: s.index, phraseIndex: i, phrases: phrasesOf(s.index)),
+            sentence: s.index,
+            phraseIndex: i,
+            phrases: phrasesOf(s.index),
+          ),
         if (buildUp && phrasesOf(s.index).length > 1)
           CoachStep(
-              sentence: s.index, phraseIndex: -1, phrases: phrasesOf(s.index)),
+            sentence: s.index,
+            phraseIndex: -1,
+            phrases: phrasesOf(s.index),
+          ),
       ]
     ];
     if (coachIndex >= steps.length) coachIndex = 0;
@@ -377,17 +418,18 @@ class AppController extends ChangeNotifier {
     return i < 0 ? 0 : i;
   }
 
-  /// Uses model phrasing only where it keeps the sentence's exact wording.
   void _mergePhrasing(dynamic json) {
     try {
+      final rawSentences = (json as Map)['sentences'] as List;
       final byKey = <String, List<Phrase>>{};
-      for (final s in (json as Map)['sentences'] as List) {
+      for (final s in rawSentences) {
         final phrases = [
           for (final p in (s as Map)['phrases'] as List)
             Phrase.fromJson(Map<String, dynamic>.from(p as Map))
         ];
         final key = alnumKey('${s['text']}');
-        if (alnumKey(phrases.map((p) => p.text).join()) == key) {
+        if (phrases.isNotEmpty &&
+            alnumKey(phrases.map((p) => p.text).join()) == key) {
           byKey[key] = phrases;
         }
       }
@@ -396,19 +438,17 @@ class AppController extends ChangeNotifier {
         if (match != null) _phrases[s.index] = match;
       }
     } catch (_) {
-      // Keep the offline phrasing.
+      // Keep existing heuristic phrasing.
     }
     _rebuildSteps();
   }
 
-  /// Loads the model's phrasing from disk, or asks for it once per passage.
-  /// The local split is what remains when offline.
-  Future<void> ensurePhrasing() {
-    if (phrasingFromAi) return Future.value();
+  Future<void> ensurePhrasing({bool force = false}) {
+    if (phrasingFromAi && !force) return Future.value();
     final running = _phrasingJob;
-    if (running != null) return running;
+    if (running != null && !force) return running;
     late final Future<void> job;
-    job = _fetchPhrasing(passage).whenComplete(() {
+    job = _fetchPhrasing(passage, force: force).whenComplete(() {
       if (identical(_phrasingJob, job)) {
         _phrasingJob = null;
         notifyListeners();
@@ -419,18 +459,18 @@ class AppController extends ChangeNotifier {
     return job;
   }
 
-  Future<void> _fetchPhrasing(Passage target) async {
+  Future<void> _fetchPhrasing(Passage target, {bool force = false}) async {
     try {
       final key = LocalCacheService.hashKey(target.text, 'phrasing');
-      var json = await cache.readPhrasing(key);
+      var json = force ? null : await cache.readPhrasing(key);
       if (json == null) {
         if (!aiOnline) return;
-        final fresh = await api.analyzePhrasing(target.text);
+        final fresh = await api.analyzePhrasing(
+          [for (final s in target.sentences) s.text],
+        );
         await cache.writePhrasing(key, fresh);
         json = fresh;
       }
-      // Never reshuffle steps under a child who is practising them; the
-      // saved result is applied the next time.
       if (!identical(target, passage) || (tab == 1 && phase != Phase.idle)) {
         return;
       }
@@ -440,11 +480,15 @@ class AppController extends ChangeNotifier {
       coachIndex = _firstStepOf(sentence);
       donePhrases.clear();
     } on ApiException catch (e) {
-      _notices.add(Notice('စကားစု ခွဲမရပါ။ ${e.messageMm}',
-          retry: () => unawaited(ensurePhrasing())));
+      _notices.add(Notice(
+        'စကားစု ခွဲမရပါ။ ${e.messageMm}',
+        retry: () => unawaited(ensurePhrasing(force: true)),
+      ));
     } catch (_) {
-      _notices.add(Notice('စကားစု ခွဲမရပါ',
-          retry: () => unawaited(ensurePhrasing())));
+      _notices.add(Notice(
+        'စကားစု ခွဲမရပါ',
+        retry: () => unawaited(ensurePhrasing(force: true)),
+      ));
     }
   }
 
@@ -479,24 +523,25 @@ class AppController extends ChangeNotifier {
     final found = await engine.cached(target, voice);
     if (found != null && found.key == engine.keyFor(passage, voice)) {
       _master = found;
+      unawaited(engine.warmFile(found.path));
       notifyListeners();
     }
   }
 
-  /// Makes sure the master audio exists. False when it could not be prepared.
   Future<bool> prepareAudio({VoidCallback? retry}) async {
     if (deviceMode) return true;
     final key = engine.keyFor(passage, voice);
     if (_master?.key == key) return true;
     final target = passage;
     final preset = voice;
-    unawaited(ensurePhrasing());
+    if (aiOnline && !phrasingFromAi) unawaited(ensurePhrasing());
     _preparing.add(key);
     notifyListeners();
     try {
       final result = await engine.obtain(target, preset);
       if (result.key != engine.keyFor(passage, voice)) return false;
       _master = result;
+      unawaited(engine.warmFile(result.path));
       return true;
     } on ApiException catch (e) {
       _notices.add(Notice(e.messageMm, retry: retry));
@@ -504,7 +549,9 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       if (!aiOnline) {
         _localFailed = true;
-        _notices.add(const Notice('အသံ model မရလို့ ဖုန်းအသံနဲ့ ဖတ်ပါမယ်'));
+        _notices.add(
+          const Notice('အသံ model မရလို့ ဖုန်းစနစ်အသံနဲ့ ဖတ်ပါမယ်'),
+        );
         return true;
       }
       _notices.add(Notice('အသံ ပြင်ဆင်မရပါ', retry: retry));
@@ -522,16 +569,21 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Speaks sentences [from]..[to] inclusive.
-  Future<bool> _speakSentences(int session, int from, int to,
-      {double? rate}) async {
+  Future<bool> _speakSentences(
+    int session,
+    int from,
+    int to, {
+    double? rate,
+  }) async {
     if (deviceMode) {
       for (var i = from; i <= to; i++) {
         if (session != _session) return false;
         _setActive(i);
         progress.value = (i - from) / (to - from + 1);
-        final ok = await device.speak(passage.sentences[i].text,
-            speed: rate ?? speed);
+        final ok = await device.speak(
+          passage.sentences[i].text,
+          speed: rate ?? speed,
+        );
         if (!ok || session != _session) return false;
       }
       progress.value = 1;
@@ -541,20 +593,23 @@ class AppController extends ChangeNotifier {
     if (master == null) return false;
     final ranges = master.timeline.sentences;
     final range = TimeRange(ranges[from].startMs, ranges[to].endMs);
+    final totalRangeMs = range.durationMs <= 0 ? 1 : range.durationMs;
     _setActive(from);
     final sub = engine.positionMs.listen((ms) {
       if (session != _session) return;
-      progress.value =
-          ((ms - range.startMs) / range.durationMs).clamp(0.0, 1.0);
+      progress.value = ((ms - range.startMs) / totalRangeMs).clamp(0.0, 1.0);
       for (var i = to; i >= from; i--) {
-        if (ms >= ranges[i].startMs + 40) {
+        if (ms >= ranges[i].startMs + 35) {
           _setActive(i);
           break;
         }
       }
     });
-    final ok = await engine.play(master.path,
-        range: range, speed: rate ?? speed);
+    final ok = await engine.play(
+      master.path,
+      range: range,
+      speed: rate ?? speed,
+    );
     unawaited(sub.cancel());
     return ok && session == _session;
   }
@@ -564,7 +619,8 @@ class AppController extends ChangeNotifier {
     playing = kind;
     notifyListeners();
     final ready = await prepareAudio(
-        retry: () => unawaited(_playSpan(kind, from, to)));
+      retry: () => unawaited(_playSpan(kind, from, to)),
+    );
     if (session != _session) return;
     final finished = ready && await _speakSentences(session, from, to);
     if (session != _session) return;
@@ -576,13 +632,17 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// One-tap play: prepares master audio if needed, then plays immediately.
   Future<void> playAll() =>
       _playSpan(PlayKind.full, 0, passage.sentences.length - 1);
 
   Future<void> playParagraph(int index) {
     final p = passage.paragraphs[index];
     return _playSpan(
-        PlayKind.paragraph, p.sentences.first.index, p.sentences.last.index);
+      PlayKind.paragraph,
+      p.sentences.first.index,
+      p.sentences.last.index,
+    );
   }
 
   Future<void> playSentence(int index) =>
@@ -592,7 +652,6 @@ class AppController extends ChangeNotifier {
     if (playing == PlayKind.none) {
       unawaited(playAll());
     } else if (deviceMode) {
-      // The device voice cannot pause: stop, then restart that sentence.
       final last = passage.sentences.length - 1;
       if (paused) {
         unawaited(_playSpan(PlayKind.full, activeSentence ?? 0, last));
@@ -624,10 +683,11 @@ class AppController extends ChangeNotifier {
     timer.cancel();
   }
 
-  /// Listen, chime, then the child's turn. True when the coach should move on
-  /// by itself.
-  Future<bool> _turn(int session, Future<bool> Function() listen,
-      Duration Function() autoWait) async {
+  Future<bool> _turn(
+    int session,
+    Future<bool> Function() listen,
+    Duration Function() autoWait,
+  ) async {
     phase = Phase.listening;
     notifyListeners();
     final heard = await listen();
@@ -679,13 +739,17 @@ class AppController extends ChangeNotifier {
     while (i < passage.sentences.length) {
       repeatIndex = i;
       var spokenMs = passage.sentences[i].text.length * 75;
-      final next = await _turn(session, () {
-        spokenMs = _master?.timeline.sentences[i].durationMs ?? spokenMs;
-        return _speakSentences(session, i, i);
-      }, () {
-        final ms = (spokenMs / speed) * 1.35 + 1200;
-        return Duration(milliseconds: ms.clamp(2200, 9500).round());
-      });
+      final next = await _turn(
+        session,
+        () {
+          spokenMs = _master?.timeline.sentences[i].durationMs ?? spokenMs;
+          return _speakSentences(session, i, i);
+        },
+        () {
+          final ms = (spokenMs / speed) * 1.35 + 1200;
+          return Duration(milliseconds: ms.clamp(2200, 9500).round());
+        },
+      );
       if (!next) return;
       i++;
     }
@@ -701,9 +765,9 @@ class AppController extends ChangeNotifier {
     final sentence = steps[i].sentence;
     final before = steps;
     final audio = prepareAudio(
-        retry: () => unawaited(startCoach(index, rate: rate)));
-    // The model's chunks come first; wait for them before the lesson starts.
-    if (aiOnline) await ensurePhrasing();
+      retry: () => unawaited(startCoach(index, rate: rate)),
+    );
+    if (aiOnline && !phrasingFromAi) await ensurePhrasing();
     if (session != _session) return;
     if (!identical(before, steps)) i = _firstStepOf(sentence);
     coachIndex = i;
@@ -722,22 +786,29 @@ class AppController extends ChangeNotifier {
           ? passage.sentences[step.sentence].text
           : step.phrase.text;
       var spokenMs = spoken.length * 75;
-      final next = await _turn(session, () async {
-        final master = _master;
-        if (deviceMode || master == null) {
-          return device.speak(spoken, speed: useRate);
-        }
-        var range = master.timeline.sentences[step.sentence];
-        if (!step.isBuildUp) {
-          range = alignPhrases(master.timeline, range,
-              [for (final p in step.phrases) p.text])[step.phraseIndex];
-        }
-        spokenMs = range.durationMs;
-        return engine.play(master.path, range: range, speed: useRate);
-      }, () {
-        final ms = (spokenMs / useRate) * 1.45 + 1000;
-        return Duration(milliseconds: ms.clamp(2000, 7500).round());
-      });
+      final next = await _turn(
+        session,
+        () async {
+          final master = _master;
+          if (deviceMode || master == null) {
+            return device.speak(spoken, speed: useRate);
+          }
+          var range = master.timeline.sentences[step.sentence];
+          if (!step.isBuildUp) {
+            range = alignPhrases(
+              master.timeline,
+              range,
+              [for (final p in step.phrases) p.text],
+            )[step.phraseIndex];
+          }
+          spokenMs = range.durationMs;
+          return engine.play(master.path, range: range, speed: useRate);
+        },
+        () {
+          final ms = (spokenMs / useRate) * 1.45 + 1000;
+          return Duration(milliseconds: ms.clamp(2000, 7500).round());
+        },
+      );
       if (session == _session && phase == Phase.childTurn) donePhrases.add(i);
       if (!next) {
         if (session == _session) notifyListeners();
@@ -762,7 +833,6 @@ class AppController extends ChangeNotifier {
       await engine.play(file.path, speed: rate);
       return;
     }
-    // Sound now from the phone; make the nicer voice for next time.
     if (!deviceMode) unawaited(_cacheWord(word, preset, file));
     await device.speak(word, speed: rate);
   }
@@ -774,7 +844,7 @@ class AppController extends ChangeNotifier {
     try {
       await engine.createWord(word, preset);
     } catch (_) {
-      // The phone's voice has already spoken the word.
+      // Device voice already spoke the word immediately.
     } finally {
       _fetchingWords.remove(file.path);
     }
@@ -783,8 +853,6 @@ class AppController extends ChangeNotifier {
   static String _wordKey(String word, String sentence) =>
       LocalCacheService.hashKey(sentence, 'info|${word.toLowerCase()}');
 
-  /// A parent's own entry, then a saved answer, then the API, then the
-  /// built-in word list.
   Future<WordInfo> lookupWord(String word, String sentence) async {
     final own = _words['own|${word.toLowerCase()}'];
     if (own is Map) return WordInfo.fromJson(Map<String, dynamic>.from(own));
@@ -804,7 +872,8 @@ class AppController extends ChangeNotifier {
     }
     if (local != null) return local;
     throw const ApiException(
-        'ဒီစကားလုံး စာရင်းထဲ မရှိသေးပါ။ အောက်မှာ အဓိပ္ပာယ် ထည့်ထားနိုင်ပါတယ်');
+      'ဒီစကားလုံး စာရင်းထဲ မရှိသေးပါ။ အောက်မှာ အဓိပ္ပာယ် ထည့်သိမ်းနိုင်ပါတယ်',
+    );
   }
 
   Future<void> saveOwnMeaning(String word, String meaning) async {
@@ -817,6 +886,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _newSession();
     engine.dispose();
+    api.dispose();
     progress.dispose();
     _notices.close();
     super.dispose();
@@ -824,9 +894,11 @@ class AppController extends ChangeNotifier {
 }
 
 class AppScope extends InheritedNotifier<AppController> {
-  const AppScope(
-      {super.key, required AppController controller, required super.child})
-      : super(notifier: controller);
+  const AppScope({
+    super.key,
+    required AppController controller,
+    required super.child,
+  }) : super(notifier: controller);
 
   static AppController of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;

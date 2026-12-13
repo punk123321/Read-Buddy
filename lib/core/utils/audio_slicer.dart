@@ -11,7 +11,7 @@ class Pcm {
   int get durationMs => samples.length * 1000 ~/ sampleRate;
 }
 
-/// Accepts a RIFF/WAVE file or headerless little-endian PCM.
+/// Accepts a RIFF/WAVE file or headerless little-endian 16-bit PCM.
 Pcm decodeAudio(Uint8List bytes, {int rawSampleRate = 24000}) {
   var rate = rawSampleRate;
   var channels = 1;
@@ -87,7 +87,7 @@ Pcm concatPcm(List<Pcm> parts, {int gapMs = 300}) {
   return Pcm(out, rate);
 }
 
-/// Joins one recording per sentence and records where each one landed.
+/// Joins one recording per sentence with natural gaps and exact boundaries.
 (Pcm, AudioTimeline) joinSentences(List<Pcm> parts, List<int> paragraphs) {
   final rate = parts.first.sampleRate;
   final starts = <int>[];
@@ -95,7 +95,7 @@ Pcm concatPcm(List<Pcm> parts, {int gapMs = 300}) {
   for (var i = 0; i < parts.length; i++) {
     if (i > 0) {
       total +=
-          rate * (paragraphs[i] == paragraphs[i - 1] ? 350 : 650) ~/ 1000;
+          rate * (paragraphs[i] == paragraphs[i - 1] ? 320 : 620) ~/ 1000;
     }
     starts.add(total);
     total += parts[i].samples.length;
@@ -109,8 +109,8 @@ Pcm concatPcm(List<Pcm> parts, {int gapMs = 300}) {
   final ranges = [
     for (var i = 0; i < parts.length; i++)
       TimeRange(
-        math.max(0, ms(starts[i]) - 30),
-        math.min(pcm.durationMs, ms(starts[i] + parts[i].samples.length) + 40),
+        math.max(0, ms(starts[i]) - 25),
+        math.min(pcm.durationMs, ms(starts[i] + parts[i].samples.length) + 45),
       )
   ];
   return (
@@ -146,7 +146,7 @@ class SilenceScan {
 }
 
 /// RMS over 20 ms frames against an adaptive noise floor.
-SilenceScan scanSilence(Pcm pcm, {int minGapMs = 100}) {
+SilenceScan scanSilence(Pcm pcm, {int minGapMs = 80}) {
   const frameMs = 20;
   final size = pcm.sampleRate * frameMs ~/ 1000;
   final count = pcm.samples.length ~/ size;
@@ -194,22 +194,15 @@ SilenceScan scanSilence(Pcm pcm, {int minGapMs = 100}) {
 int textWeight(String text) =>
     math.max(4, text.replaceAll(RegExp(r'\s+'), ' ').trim().length + 3);
 
-/// A place where one piece of text may end and the next begin.
 class _Cut {
   const _Cut(this.ms, this.speechMs, this.reward);
   final int ms;
-
-  /// Spoken time before this point, with pauses taken out.
   final double speechMs;
   final double reward;
 }
 
-/// Splits [startMs]..[endMs] into one range per weight.
-///
-/// All cuts are chosen together: each piece should take a share of the
-/// *spoken* time matching its text length, and longer pauses are preferred.
-/// An early misjudgement therefore cannot push later pieces off, which
-/// snapping each cut separately would do.
+/// Global DP alignment: picks all cuts jointly so spoken-time proportions
+/// match text length while snapping to natural silence valleys.
 List<TimeRange> alignRanges({
   required List<int> weights,
   required int startMs,
@@ -238,7 +231,6 @@ List<TimeRange> alignRanges({
       if (v.lengthMs >= minGapMs)
         _Cut(v.midMs, speechAt(v.midMs), 0.6 * math.min(v.lengthMs, 900)),
   ];
-  // Penalised fallback points, for text that was read without a pause.
   final step = math.max(100, (endMs - startMs) ~/ 500);
   for (var ms = startMs + step; ms < endMs; ms += step) {
     candidates.add(_Cut(ms, speechAt(ms), -1500));
@@ -300,7 +292,6 @@ List<TimeRange> alignRanges({
       if (k > 1) best = from[k - 1][best];
     }
   } else {
-    // Too little audio to separate: fall back to plain proportions.
     var acc = 0;
     for (var i = 0; i < pieces - 1; i++) {
       acc += weights[i];
@@ -310,8 +301,8 @@ List<TimeRange> alignRanges({
   return [
     for (var i = 0; i < pieces; i++)
       TimeRange(
-        math.max(startMs, cuts[i] - 30),
-        math.min(endMs, cuts[i + 1] + 40),
+        math.max(startMs, cuts[i] - 25),
+        math.min(endMs, cuts[i + 1] + 50),
       )
   ];
 }
@@ -328,11 +319,14 @@ AudioTimeline buildTimeline(Pcm pcm, List<String> sentences) {
 }
 
 List<TimeRange> alignPhrases(
-        AudioTimeline timeline, TimeRange sentence, List<String> phrases) =>
+  AudioTimeline timeline,
+  TimeRange sentence,
+  List<String> phrases,
+) =>
     alignRanges(
       weights: [for (final p in phrases) textWeight(p)],
       startMs: sentence.startMs,
       endMs: sentence.endMs,
       valleys: timeline.valleys,
-      minGapMs: 100,
+      minGapMs: 80,
     );

@@ -6,13 +6,14 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Files on disk, so a passage is only ever paid for once.
+/// Disk cache for WAV master files, timelines, phrasing JSON, and word lookups.
 class LocalCacheService {
   LocalCacheService._(this._root);
   final Directory _root;
 
   static const _secure = FlutterSecureStorage(
-      aOptions: AndroidOptions(encryptedSharedPreferences: true));
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   static Future<LocalCacheService> open() async {
     final base = await getApplicationSupportDirectory();
@@ -56,11 +57,13 @@ class LocalCacheService {
 
   Future<dynamic> readPhrasing(String key) =>
       _readJson(File('${_root.path}/phrasing/$key.json'));
+
   Future<void> writePhrasing(String key, Object value) =>
       writeJson(File('${_root.path}/phrasing/$key.json'), value);
 
   Future<dynamic> read(String name) =>
       _readJson(File('${_root.path}/$name.json'));
+
   Future<void> write(String name, Object value) =>
       writeJson(File('${_root.path}/$name.json'), value);
 

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/theme/app_theme.dart';
 
-/// Shrinks slightly while pressed.
+/// Shrinks gently while pressed for tactile kid-friendly feedback.
 class PressScale extends StatefulWidget {
   const PressScale({super.key, required this.child, required this.onTap});
   final Widget child;
@@ -38,7 +38,7 @@ class _PressScaleState extends State<PressScale> {
       );
 }
 
-/// One-line rounded button that scales its label down rather than wrapping.
+/// One-line rounded button that scales Burmese labels safely without wrapping.
 class RbButton extends StatelessWidget {
   const RbButton({
     super.key,
@@ -71,7 +71,7 @@ class RbButton extends StatelessWidget {
           child: Container(
             height: height,
             constraints: const BoxConstraints(minWidth: 48),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(16),
@@ -79,11 +79,15 @@ class RbButton extends StatelessWidget {
             alignment: Alignment.center,
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(label,
-                  maxLines: 1,
-                  style: mm(fontSize,
-                      weight: FontWeight.w700,
-                      color: foreground ?? Colors.white)),
+              child: Text(
+                label,
+                maxLines: 1,
+                style: mm(
+                  fontSize,
+                  weight: FontWeight.w700,
+                  color: foreground ?? Colors.white,
+                ),
+              ),
             ),
           ),
         ),
@@ -108,7 +112,7 @@ class WarmCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedContainer(
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: Curves.easeInOut,
         width: double.infinity,
         padding: padding,
@@ -116,12 +120,15 @@ class WarmCard extends StatelessWidget {
           color: color ?? context.rb.surface,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-              color: borderColor ?? context.rb.border, width: 1.5),
+            color: borderColor ?? context.rb.border,
+            width: 1.5,
+          ),
           boxShadow: const [
             BoxShadow(
-                color: Color(0x0F1F2937),
-                blurRadius: 16,
-                offset: Offset(0, 6)),
+              color: Color(0x0F1F2937),
+              blurRadius: 16,
+              offset: Offset(0, 6),
+            ),
           ],
         ),
         child: child,
@@ -136,7 +143,8 @@ Future<T?> showRbSheet<T>(BuildContext context, WidgetBuilder builder) {
     useSafeArea: true,
     backgroundColor: c.surface,
     shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
     builder: (ctx) => Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
       child: SingleChildScrollView(
@@ -151,7 +159,9 @@ Future<T?> showRbSheet<T>(BuildContext context, WidgetBuilder builder) {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 14),
                 decoration: BoxDecoration(
-                    color: c.border, borderRadius: BorderRadius.circular(2)),
+                  color: c.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
             builder(ctx),

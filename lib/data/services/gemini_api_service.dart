@@ -8,13 +8,18 @@ import 'package:http/http.dart' as http;
 import '../../core/constants/prompts.dart';
 import '../models/models.dart';
 
-/// An error with a message that is safe to show to a parent.
 class ApiException implements Exception {
   const ApiException(this.messageMm, {this.isNetwork = false});
   final String messageMm;
   final bool isNetwork;
   @override
   String toString() => messageMm;
+}
+
+class SynthesizedAudio {
+  const SynthesizedAudio(this.bytes, this.sampleRate);
+  final Uint8List bytes;
+  final int sampleRate;
 }
 
 class GeminiApiService {
@@ -26,21 +31,28 @@ class GeminiApiService {
   String ttsModel = Models.tts;
 
   Future<List<dynamic>> _generate(
-      String model, Map<String, dynamic> body, Duration timeout) async {
+    String model,
+    Map<String, dynamic> body,
+    Duration timeout,
+  ) async {
     if (apiKey.isEmpty) {
-      throw const ApiException('⚙️ ဆက်တင်မှာ API Key ထည့်ပေးပါ');
+      throw const ApiException('⚙️ ဆက်တင်မှာ Gemini API Key ထည့်ပေးပါ');
     }
-    final uri = Uri.https('generativelanguage.googleapis.com',
-        '/v1beta/models/$model:generateContent');
+    final uri = Uri.https(
+      'generativelanguage.googleapis.com',
+      '/v1beta/models/$model:generateContent',
+    );
     final http.Response res;
     try {
       res = await _client
-          .post(uri,
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': apiKey,
-              },
-              body: jsonEncode(body))
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: jsonEncode(body),
+          )
           .timeout(timeout);
     } on TimeoutException {
       throw const ApiException('အချိန်ကြာလွန်းနေပါတယ်', isNetwork: true);
@@ -51,14 +63,16 @@ class GeminiApiService {
     }
     if (res.statusCode != 200) {
       throw ApiException(switch (res.statusCode) {
-        400 || 401 || 403 => 'API Key သို့မဟုတ် ဆက်တင် မှားနေပါတယ် (${res.statusCode})',
-        404 => 'Model အမည် မတွေ့ပါ။ ဆက်တင်မှာ ပြင်ပေးပါ',
-        429 => 'သုံးခွင့် ပြည့်သွားပါပြီ။ ခဏနေမှ ပြန်စမ်းပါ',
+        400 || 401 || 403 =>
+          'API Key သို့မဟုတ် ဆက်တင် မှားနေပါတယ် (${res.statusCode})',
+        404 => 'Model အမည် မတွေ့ပါ (ဆက်တင် → Default ပြန်ထားပါ)',
+        429 => 'API သုံးခွင့် ခဏပြည့်သွားပါပြီ။ ခဏနေမှ ပြန်စမ်းပါ',
         _ => 'ဆာဗာ အဆင်မပြေပါ (${res.statusCode})',
       });
     }
     try {
-      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       return ((json['candidates'] as List).first as Map)['content']['parts']
           as List<dynamic>;
     } catch (_) {
@@ -66,8 +80,10 @@ class GeminiApiService {
     }
   }
 
-  Future<String> _text(List<Map<String, dynamic>> parts,
-      {bool json = false}) async {
+  Future<String> _text(
+    List<Map<String, dynamic>> parts, {
+    bool json = false,
+  }) async {
     final out = await _generate(
       textModel,
       {
@@ -106,22 +122,30 @@ class GeminiApiService {
         },
       ]);
 
-  Future<Map<String, dynamic>> analyzePhrasing(String passage) async =>
-      _decodeObject(await _text([
-        {'text': phrasingPrompt(passage)}
-      ], json: true));
+  Future<Map<String, dynamic>> analyzePhrasing(List<String> sentences) async =>
+      _decodeObject(
+        await _text(
+          [
+            {'text': phrasingPrompt(sentences)}
+          ],
+          json: true,
+        ),
+      );
 
   Future<WordInfo> lookupWord(String word, String sentence) async {
-    final json = _decodeObject(await _text([
-      {'text': wordPrompt(word, sentence)}
-    ], json: true));
+    final json = _decodeObject(
+      await _text(
+        [
+          {'text': wordPrompt(word, sentence)}
+        ],
+        json: true,
+      ),
+    );
     return WordInfo.fromJson({...json, 'word': word});
   }
 
-  /// Returns WAV or raw PCM bytes.
-  Future<Uint8List> synthesize(String text, VoicePreset voice) async {
-    // Older TTS models take the style inside the text; newer ones separately.
-    final legacy = ttsModel.contains('2.5') || ttsModel.contains('3.1');
+  /// Synthesizes speech using Gemini Native TTS (24kHz 16-bit PCM).
+  Future<SynthesizedAudio> synthesize(String text, VoicePreset voice) async {
     final parts = await _generate(
       ttsModel,
       {
@@ -129,33 +153,36 @@ class GeminiApiService {
           {
             'role': 'user',
             'parts': [
-              if (legacy)
-                {'text': '${voice.style}\n\n$text'}
-              else
-                {
-                  'text': text,
-                  'speech_metadata': {'style': voice.style},
-                }
+              {'text': '${voice.style}\n\n$text'}
             ]
           }
         ],
         'generationConfig': {
           'responseModalities': ['AUDIO'],
           'speechConfig': {
-            'voiceConfig': legacy
-                ? {
-                    'prebuiltVoiceConfig': {'voiceName': voice.geminiVoice}
-                  }
-                : {'voice': voice.geminiVoice},
+            'voiceConfig': {
+              'prebuiltVoiceConfig': {'voiceName': voice.geminiVoice}
+            },
           },
         },
       },
       const Duration(seconds: 120),
     );
     for (final p in parts.whereType<Map>()) {
-      final data = p['inlineData']?['data'];
-      if (data is String) return base64Decode(data);
+      final inline = p['inlineData'];
+      if (inline is Map && inline['data'] is String) {
+        final mime = '${inline['mimeType'] ?? ''}';
+        final rateMatch = RegExp(r'rate=(\d+)').firstMatch(mime);
+        final rate = rateMatch != null
+            ? int.tryParse(rateMatch.group(1)!) ?? 24000
+            : 24000;
+        return SynthesizedAudio(base64Decode(inline['data'] as String), rate);
+      }
     }
     throw const ApiException('အသံဖိုင် မရရှိပါ');
+  }
+
+  void dispose() {
+    _client.close();
   }
 }

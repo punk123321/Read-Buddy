@@ -6,7 +6,7 @@ import '../core/theme/app_theme.dart';
 import '../state/app_controller.dart';
 import 'common.dart';
 
-/// The large card shared by both practice tabs.
+/// Shared hero card for Phrasing Coach and Sentence Repeat-After-Me.
 class FocusStage extends StatelessWidget {
   const FocusStage({
     super.key,
@@ -35,7 +35,7 @@ class FocusStage extends StatelessWidget {
     };
 
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 260),
       curve: Curves.easeInOut,
       width: double.infinity,
       padding: const EdgeInsets.all(20),
@@ -49,10 +49,14 @@ class FocusStage extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             decoration: BoxDecoration(
-                color: accent, borderRadius: BorderRadius.circular(99)),
-            child: Text(label,
-                textAlign: TextAlign.center,
-                style: mm(14, weight: FontWeight.w700, color: Colors.white)),
+              color: accent,
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: mm(14, weight: FontWeight.w700, color: Colors.white),
+            ),
           ),
           const SizedBox(height: 14),
           child,
@@ -82,6 +86,12 @@ class FocusStage extends StatelessWidget {
                   backgroundColor: accent.withAlpha(40),
                 ),
               ),
+            )
+          else if (app.phase == Phase.childTurn && app.turnWait == null)
+            Text(
+              'ဖတ်ပြီးရင် ➡️ ခလုတ်ကို နှိပ်ပါ',
+              textAlign: TextAlign.center,
+              style: mm(12, weight: FontWeight.w700, color: c.green),
             )
           else
             const SizedBox(height: 8),
@@ -113,7 +123,9 @@ class _LoopingState extends State<_Looping>
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-      animation: _c, builder: (_, __) => widget.builder(_c.value));
+        animation: _c,
+        builder: (_, __) => widget.builder(_c.value),
+      );
 }
 
 class _Waveform extends StatelessWidget {
@@ -132,7 +144,9 @@ class _Waveform extends StatelessWidget {
                 height: 10 + 24 * math.sin((t + i / 7) * math.pi).abs(),
                 margin: const EdgeInsets.symmetric(horizontal: 3),
                 decoration: BoxDecoration(
-                    color: color, borderRadius: BorderRadius.circular(3)),
+                  color: color,
+                  borderRadius: BorderRadius.circular(3),
+                ),
               ),
           ],
         ),
@@ -156,7 +170,9 @@ class _PulsingMic extends StatelessWidget {
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                    color: color.withAlpha(90), spreadRadius: 2 + 8 * pulse),
+                  color: color.withAlpha(90),
+                  spreadRadius: 2 + 8 * pulse,
+                ),
               ],
             ),
             child: const Icon(Icons.mic_rounded, color: Colors.white),
@@ -165,7 +181,6 @@ class _PulsingMic extends StatelessWidget {
       );
 }
 
-/// Wait-time chips shared by the practice tabs.
 class WaitSelector extends StatelessWidget {
   const WaitSelector({super.key});
 
@@ -195,10 +210,12 @@ class WaitSelector extends StatelessWidget {
   }
 }
 
-/// Lightweight confetti with a restart button.
 class Celebration extends StatelessWidget {
-  const Celebration(
-      {super.key, required this.message, required this.onRestart});
+  const Celebration({
+    super.key,
+    required this.message,
+    required this.onRestart,
+  });
   final String message;
   final VoidCallback onRestart;
 
@@ -224,9 +241,11 @@ class Celebration extends StatelessWidget {
           Column(
             children: [
               const Text('🌟', style: TextStyle(fontSize: 48)),
-              Text(message,
-                  textAlign: TextAlign.center,
-                  style: mm(18, weight: FontWeight.w700, color: c.text)),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: mm(18, weight: FontWeight.w700, color: c.text),
+              ),
               const SizedBox(height: 12),
               RbButton(label: '🔁 ပြန်ကျင့်မည်', onTap: onRestart),
             ],
@@ -250,8 +269,8 @@ class _Confetti extends CustomPainter {
       final x = random.nextDouble() * size.width;
       final y = (random.nextDouble() * 0.6 - 0.4 + t * 1.2) * size.height;
       final paint = Paint()
-        ..color = colors[i % colors.length]
-            .withAlpha((255 * (1 - t)).round());
+        ..color =
+            colors[i % colors.length].withAlpha((255 * (1 - t)).round());
       canvas.drawCircle(Offset(x, y), 3 + random.nextDouble() * 3, paint);
     }
   }

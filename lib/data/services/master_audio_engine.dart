@@ -17,8 +17,9 @@ class MasterAudio {
   final AudioTimeline timeline;
 }
 
-/// Fetch once, reuse everywhere: one WAV per passage and voice, sliced by
-/// millisecond range for every kind of playback.
+/// Fetch Once, Reuse Everywhere audio engine.
+/// Keeps the master WAV loaded in ExoPlayer and seeks instantaneously (0-10ms)
+/// to any paragraph, sentence, or phrase range without rebuilding the media source.
 class MasterAudioEngine {
   MasterAudioEngine(this._cache, this._api);
   final LocalCacheService _cache;
@@ -28,37 +29,59 @@ class MasterAudioEngine {
 
   final OfflineVoice offlineVoice = OfflineVoice();
 
-  /// True to speak with the on-device model instead of the API.
+  /// True to synthesize with the bundled on-device neural voice.
   bool local = true;
 
   final AudioPlayer _player = AudioPlayer();
   final AudioPlayer _chime = AudioPlayer();
   final Map<String, Future<MasterAudio>> _inFlight = {};
 
+  String? _loadedPath;
+  bool _chimeLoaded = false;
+
   int _token = 0;
   Completer<bool>? _active;
-  int _offsetMs = 0;
+  Timer? _boundaryTimer;
 
-  /// Position inside the master file.
+  /// Current playback position in milliseconds inside the loaded master file.
   Stream<int> get positionMs =>
-      _player.positionStream.map((p) => _offsetMs + p.inMilliseconds);
+      _player.positionStream.map((p) => p.inMilliseconds);
+
+  int get currentPositionMs => _player.position.inMilliseconds;
 
   String get _source => local ? OfflineVoice.id : _api.ttsModel;
 
   String keyFor(Passage passage, VoicePreset voice) =>
       LocalCacheService.hashKey(passage.text, '${voice.id}|$_source');
 
-  /// Cache file for a single word.
   File wordFile(String word, VoicePreset voice) => _cache.audioFile(
-      LocalCacheService.hashKey(
-          word.toLowerCase(), 'word|${voice.id}|$_source'));
+        LocalCacheService.hashKey(
+          word.toLowerCase(),
+          'word|${voice.id}|$_source',
+        ),
+      );
 
   Future<void> createWord(String word, VoicePreset voice) async {
     final file = wordFile(word, voice);
-    final pcm = local
-        ? (await offlineVoice.synthesize([word], voice.localSpeaker)).single
-        : decodeAudio(await _api.synthesize(word, voice));
+    final Pcm pcm;
+    if (local) {
+      pcm = (await offlineVoice.synthesize([word], voice.localSpeaker)).single;
+    } else {
+      final synth = await _api.synthesize(word, voice);
+      pcm = decodeAudio(synth.bytes, rawSampleRate: synth.sampleRate);
+    }
     await _cache.writeBytes(file, encodeWav(pcm));
+  }
+
+  /// Warms the player with [path] in advance so the first play tap is instant.
+  Future<void> warmFile(String path) async {
+    if (_loadedPath == path) return;
+    try {
+      await _player.setFilePath(path);
+      _loadedPath = path;
+    } catch (_) {
+      _loadedPath = null;
+    }
   }
 
   Future<MasterAudio?> cached(Passage passage, VoicePreset voice) async {
@@ -70,9 +93,10 @@ class MasterAudioEngine {
       final map = json as Map<String, dynamic>;
       var timeline = AudioTimeline.fromJson(map);
       if (map['v'] != AudioTimeline.version) {
-        // Re-slice the saved audio; no new request is needed.
-        timeline = buildTimeline(decodeAudio(await file.readAsBytes()),
-            [for (final s in passage.sentences) s.text]);
+        timeline = buildTimeline(
+          decodeAudio(await file.readAsBytes()),
+          [for (final s in passage.sentences) s.text],
+        );
         await _cache.writeJson(_cache.timelineFile(key), timeline.toJson());
       }
       if (timeline.sentences.length != passage.sentences.length) return null;
@@ -86,25 +110,32 @@ class MasterAudioEngine {
     final key = keyFor(passage, voice);
     final onDevice = local;
     return _inFlight[key] ??= _create(passage, voice, key, onDevice)
-        // A block body on purpose: returning the removed future here would
-        // make it wait on itself.
         .whenComplete(() {
       _inFlight.remove(key);
     });
   }
 
-  /// One recording per sentence, so every boundary is exact.
   Future<MasterAudio> _createLocal(
-      Passage passage, VoicePreset voice, String key) async {
+    Passage passage,
+    VoicePreset voice,
+    String key,
+  ) async {
     final parts = await offlineVoice.synthesize(
-        [for (final s in passage.sentences) s.text], voice.localSpeaker);
-    final joined = joinSentences(parts,
-        [for (final s in passage.sentences) s.paragraph]);
+      [for (final s in passage.sentences) s.text],
+      voice.localSpeaker,
+    );
+    final joined = joinSentences(
+      parts,
+      [for (final s in passage.sentences) s.paragraph],
+    );
     return _store(key, joined.$1, joined.$2);
   }
 
   Future<MasterAudio> _store(
-      String key, Pcm pcm, AudioTimeline timeline) async {
+    String key,
+    Pcm pcm,
+    AudioTimeline timeline,
+  ) async {
     final file = _cache.audioFile(key);
     await _cache.writeBytes(file, encodeWav(pcm));
     await _cache.writeJson(_cache.timelineFile(key), timeline.toJson());
@@ -112,12 +143,15 @@ class MasterAudioEngine {
   }
 
   Future<MasterAudio> _create(
-      Passage passage, VoicePreset voice, String key, bool onDevice) async {
+    Passage passage,
+    VoicePreset voice,
+    String key,
+    bool onDevice,
+  ) async {
     final hit = await cached(passage, voice);
     if (hit != null) return hit;
     if (onDevice) return _createLocal(passage, voice, key);
 
-    // Long passages are synthesized paragraph by paragraph and joined.
     final chunks = <String>[];
     for (final p in passage.paragraphs) {
       final text = p.sentences.map((s) => s.text).join(' ');
@@ -130,7 +164,8 @@ class MasterAudioEngine {
     }
     final parts = <Pcm>[];
     for (final chunk in chunks) {
-      parts.add(decodeAudio(await _api.synthesize(chunk, voice)));
+      final synth = await _api.synthesize(chunk, voice);
+      parts.add(decodeAudio(synth.bytes, rawSampleRate: synth.sampleRate));
     }
     final pcm = parts.length == 1 ? parts.single : concatPcm(parts);
     final timeline =
@@ -138,42 +173,69 @@ class MasterAudioEngine {
     return _store(key, pcm, timeline);
   }
 
-  /// Plays [range] of [path], or the whole file. Completes with true when the
-  /// audio finishes, false when it is stopped or replaced.
+  /// Plays [range] of [path], or the whole file, using instant in-file seek.
+  /// Completes with true when playback finishes naturally, false if stopped.
   Future<bool> play(String path, {TimeRange? range, double speed = 1}) async {
-    // Claim the token before awaiting, so a later call always wins.
     final stopping = stop();
     final token = _token;
     final done = Completer<bool>();
     _active = done;
     await stopping;
     if (token != _token) return false;
-    StreamSubscription<ProcessingState>? sub;
+
+    StreamSubscription<ProcessingState>? stateSub;
     try {
-      final file = AudioSource.file(path);
-      _offsetMs = range?.startMs ?? 0;
-      await _player.setAudioSource(range == null
-          ? file
-          : ClippingAudioSource(
-              child: file,
-              start: Duration(milliseconds: range.startMs),
-              end: Duration(milliseconds: range.endMs),
-            ));
-      await _player.setSpeed(speed);
+      if (_loadedPath != path) {
+        await _player.setFilePath(path);
+        _loadedPath = path;
+      }
       if (token != _token) return false;
-      sub = _player.processingStateStream.listen((state) {
-        if (state == ProcessingState.completed && !done.isCompleted) {
-          done.complete(true);
+
+      final startMs = range?.startMs ?? 0;
+      final endMs = range?.endMs;
+
+      await _player.setSpeed(speed);
+      await _player.seek(Duration(milliseconds: startMs));
+      if (token != _token) return false;
+
+      void finish(bool completed) {
+        _boundaryTimer?.cancel();
+        _boundaryTimer = null;
+        if (!done.isCompleted) done.complete(completed);
+      }
+
+      stateSub = _player.processingStateStream.listen((state) {
+        if (token != _token) return;
+        if (state == ProcessingState.completed) {
+          finish(true);
         }
       });
-      unawaited(_player.play().catchError((_) {
-        if (!done.isCompleted) done.complete(false);
-      }));
+
+      if (endMs != null) {
+        _boundaryTimer = Timer.periodic(const Duration(milliseconds: 25), (_) {
+          if (token != _token) {
+            _boundaryTimer?.cancel();
+            _boundaryTimer = null;
+            return;
+          }
+          // Ignore boundary checks while user has paused playback.
+          if (!_player.playing) return;
+          if (_player.position.inMilliseconds >= endMs) {
+            unawaited(_player.pause());
+            finish(true);
+          }
+        });
+      }
+
+      unawaited(_player.play().catchError((_) => finish(false)));
       return await done.future;
     } catch (_) {
+      _loadedPath = null;
       return false;
     } finally {
-      await sub?.cancel();
+      _boundaryTimer?.cancel();
+      _boundaryTimer = null;
+      await stateSub?.cancel();
     }
   }
 
@@ -185,30 +247,38 @@ class MasterAudioEngine {
 
   Future<void> stop() async {
     _token++;
+    _boundaryTimer?.cancel();
+    _boundaryTimer = null;
     final active = _active;
     _active = null;
     if (active != null && !active.isCompleted) active.complete(false);
-    // pause() rather than stop() keeps the decoder warm for instant replays.
     await _player.pause();
     await _chime.pause();
   }
 
   Future<void> playChime() async {
     try {
-      final file = _cache.chimeFile;
-      if (!await file.exists()) {
-        await _cache.writeBytes(file, buildChimeWav());
+      if (!_chimeLoaded) {
+        final file = _cache.chimeFile;
+        if (!await file.exists()) {
+          await _cache.writeBytes(file, buildChimeWav());
+        }
+        await _chime.setFilePath(file.path);
+        _chimeLoaded = true;
       }
-      await _chime.setFilePath(file.path);
-      await _chime.play();
+      await _chime.seek(Duration.zero);
+      unawaited(_chime.play());
+      await Future<void>.delayed(const Duration(milliseconds: 350));
       await _chime.pause();
     } catch (_) {
-      // A missing chime must never stop a practice session.
+      _chimeLoaded = false;
     }
   }
 
   void dispose() {
+    _boundaryTimer?.cancel();
     _player.dispose();
     _chime.dispose();
+    offlineVoice.dispose();
   }
 }

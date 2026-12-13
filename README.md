@@ -1,34 +1,13 @@
-# ReadBuddy (ကလေးစာဖတ်ပြစက်)
+# ReadBuddy v2.1 — Web-Style Mobile Edition (ကလေးစာဖတ်ပြစက်)
 
-Flutter Android app built from `docs/` and the handoff package.
+Web version မှာ သုံးရသလို **တစ်မျက်နှာတည်း အပေါ်အောက် ရှင်းရှင်းလင်းလင်း 1-Tap သုံးနိုင်တဲ့ UI ပုံစံ** နဲ့ **Native Android Flutter Audio Engine** ကို ပေါင်းစပ်ထားပါတယ်။
 
-## APK ထုတ်နည်း (GitHub)
+## v2.1 အဓိကအချက်များ
+- **Web-Style Single-Page UI:** ဓာတ်ပုံ/ကင်မရာ/စာဖိုင်တင်ကတ်၊ ကလေးအသံ ၄ မျိုး Grid၊ Speed Presets + Slider + `A−`/`A+`၊ `🎙️ အသံအရင်ယူ` / `▶️ တစ်ပုဒ်လုံးဖတ်` / `⏹️` ခလုတ်များနဲ့ Inline Tab ၄ ခု (`📖 ဖတ်ပြ`၊ `✂️ စကားစု`၊ `🗣️ ဝါကျ`၊ `🔤 စကားလုံး`) အားလုံးကို Bottom Sheet တွေ ဖွင့်ရှာစရာမလိုဘဲ တစ်မျက်နှာတည်းမှာ တန်းသုံးနိုင်ပါတယ်။
+- **Gemini 2.5 AI + 100% Offline Neural Voice:** `⚙️ API Key` ထည့်ထားရင် Web version အတိုင်း Gemini 2.5 Native TTS (`Leda`, `Puck`, `Aoede`, `Sulafat`) နဲ့ AI စကားစုခွဲစနစ် (`phrasing_intonation_analyze`) ကို သုံးပေးပြီး၊ API Key မထည့်ထားရင်လည်း ဖုန်းထဲက Offline Neural Voice (KittenTTS nano) + ML Kit OCR + မြန်မာအဘိဓာန် (၁၈၄ လုံး) နဲ့ အင်တာနက်မလိုဘဲ သုံးနိုင်ပါတယ်။
+- **Zero-Reload Instant Seek Audio Engine:** Master WAV ဖိုင်တစ်ခုတည်းကို load ထားပြီး ဝါကျ/အပိုဒ်/စကားစုကူးတိုင်း 0ms ချက်ချင်း seek ဖွင့်ပေးပါတယ်။
 
-1. ဒီ folder ထဲက ဖိုင်အားလုံးကို GitHub repo ရဲ့ `main` branch ကို push လုပ်ပါ
-   (`.github` folder ပါရပါမယ်)။
-2. repo ရဲ့ **Actions** tab → **Build APK** ပြီးတဲ့အထိ စောင့်ပါ (၁၀ မိနစ်ခန့်)။
-3. **Artifacts → readbuddy-apk** ကို download လုပ်၊ zip ဖြည်ပြီး ဖုန်းမှာ install လုပ်ပါ။
-
-## ကွန်ပျူတာမှာ build လုပ်နည်း
-
-```bash
-bash tool/setup_android.sh   # android/ folder ဖန်တီးပေးသည်
-bash tool/fetch_voice.sh     # offline အသံ model ယူသည်
-flutter pub get
-flutter run
-```
-
-## သုံးနည်း
-
-API Key မလိုပါ။ အသံ၊ OCR၊ စကားစုခွဲခြင်း၊ စကားလုံးစာရင်း အားလုံး ဖုန်းထဲမှာ အလုပ်လုပ်ပါတယ်။
-Gemini API Key ထည့်ရင် အရည်အသွေး ပိုကောင်းတဲ့ အသံနဲ့ AI ကို သုံးပါမယ် (⚙️)။
-
-## Notes
-
-- Release APK is signed with Flutter's debug key: fine for personal
-  installation, not for Play Store.
-- Fonts: Nunito and Noto Sans Myanmar (SIL OFL, licences in `assets/fonts/`).
-- Default models are `gemini-3.8-flash` and `gemini-3.8-flash-tts`
-  (Settings → အဆင့်မြင့်).
-- Offline voice: KittenTTS nano (Apache-2.0) run by sherpa-onnx; its
-  `espeak-ng-data` is GPL-3.0.
+## GitHub Actions ဖြင့် APK ထုတ်နည်း
+1. ZIP ဖိုင်ကိုဖြည်ပြီး အထဲကဖိုင်အားလုံး (`.github/` အပါအဝင်) ကို GitHub repo (`main` branch) သို့ push တင်ပါ။
+2. **Actions → Build APK** ပြီးဆုံးသည်အထိ စောင့်ပါ (~၈-၁၀ မိနစ်)။
+3. **Releases** (သို့မဟုတ် **Artifacts → readbuddy-apk**) မှ `ReadBuddy.apk` ကို ဒေါင်းလုဒ်ဆွဲပြီး ဖုန်းတွင် Install လုပ်ပါ။

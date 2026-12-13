@@ -1,12 +1,11 @@
 import '../../data/models/models.dart';
 
-/// A small built-in English to Burmese word list for young readers.
+/// Built-in offline English-to-Burmese glossary for young readers.
 class Glossary {
   Glossary(this._entries);
   final Map<String, List<String>> _entries;
 
-  /// Lines of: word, forms separated by commas, part of speech, pronunciation,
-  /// meaning; separated by |.
+  /// Lines of: word|comma-forms|part-of-speech|burmese-phonetic|burmese-meaning
   factory Glossary.parse(String source) {
     final entries = <String, List<String>>{};
     for (final line in source.split('\n')) {

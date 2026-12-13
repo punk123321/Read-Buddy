@@ -17,30 +17,61 @@ class RepeatTab extends StatelessWidget {
     final index = app.repeatIndex.clamp(0, sentences.length - 1);
     final busy = app.phase == Phase.listening || app.autoAdvancing;
 
-    Widget control(String label, String hint, VoidCallback onTap,
-            {Color? color, Color? ink}) =>
+    Widget control(
+      String label,
+      String hint,
+      VoidCallback onTap, {
+      Color? color,
+      Color? ink,
+    }) =>
         SizedBox(
-          width: 56,
+          width: 52,
           child: RbButton(
             label: label,
             semanticLabel: hint,
-            height: 56,
+            height: 50,
+            fontSize: 13,
             color: color ?? c.surfaceWarm,
             foreground: ink ?? c.text,
             onTap: onTap,
           ),
         );
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+    return WarmCard(
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '🗣️ ဝါကျတစ်ကြောင်းဖတ် → ကလေးလိုက်ဖတ်',
+                  style: mm(13, weight: FontWeight.w700, color: c.muted),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: c.surfaceWarm,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  '${index + 1} / ${sentences.length}',
+                  style: en(
+                    12,
+                    weight: FontWeight.w700,
+                    color: c.muted,
+                    height: 1.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           const WaitSelector(),
-          const SizedBox(height: 12),
-          Text('ဝါကျ ${index + 1} / ${sentences.length}',
-              textAlign: TextAlign.center, style: mm(13, color: c.muted)),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
@@ -52,7 +83,7 @@ class RepeatTab extends StatelessWidget {
               backgroundColor: c.border,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (app.phase == Phase.done)
             Celebration(
               message: 'တော်လိုက်တာ! ဝါကျအားလုံး လိုက်ဖတ်ပြီးသွားပြီ!',
@@ -62,57 +93,86 @@ class RepeatTab extends StatelessWidget {
             FocusStage(
               listenLabel: '🔊 နားထောင်ပါ...',
               turnLabel: '🗣️ ကလေး လိုက်ဖတ်ပါ!',
-              child: Text(sentences[index].text,
-                  textAlign: TextAlign.center,
-                  style: en(app.fontSize + 4,
-                      weight: FontWeight.w800, color: c.text, height: 1.7)),
+              child: Text(
+                sentences[index].text,
+                textAlign: TextAlign.center,
+                style: en(
+                  app.fontSize + 4,
+                  weight: FontWeight.w800,
+                  color: c.text,
+                  height: 1.7,
+                ),
+              ),
             ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Row(
             children: [
-              control('⏮️', 'ရှေ့ဝါကျ',
-                  () => app.startRepeat(index > 0 ? index - 1 : 0)),
-              const SizedBox(width: 8),
+              control(
+                '⏮️',
+                'ရှေ့ဝါကျ',
+                () => app.startRepeat(index > 0 ? index - 1 : 0),
+              ),
+              const SizedBox(width: 6),
               Expanded(
                 child: RbButton(
-                  label: busy ? '⏸️ ရပ်' : '▶️ လိုက်ဖတ်',
-                  height: 56,
+                  label: busy ? '⏸️ ရပ်' : '▶️ စလိုက်ဖတ်မယ်',
+                  height: 50,
+                  fontSize: 14,
                   onTap: busy ? app.stopAll : () => app.startRepeat(index),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               control('🔁', 'ပြန်ဖတ်', () => app.startRepeat(index)),
-              const SizedBox(width: 8),
-              control('⏭️', 'နောက်တစ်ကြောင်း', () => app.startRepeat(index + 1),
-                  color: c.green, ink: Colors.white),
+              const SizedBox(width: 6),
+              control(
+                '➡️',
+                'နောက်တစ်ကြောင်း',
+                () => app.startRepeat(index + 1),
+                color: c.green,
+                ink: Colors.white,
+              ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           for (final s in sentences)
             Padding(
-              padding: const EdgeInsets.only(bottom: 10),
+              padding: EdgeInsets.only(
+                bottom: s == sentences.last ? 0 : 8,
+              ),
               child: PressScale(
                 onTap: () {
                   HapticFeedback.lightImpact();
                   app.startRepeat(s.index);
                 },
-                child: WarmCard(
-                  padding: const EdgeInsets.all(12),
-                  color: s.index == index ? c.primarySoft : c.surface,
-                  borderColor: s.index == index ? c.primary : c.border,
+                child: Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: s.index == index ? c.primarySoft : c.surfaceWarm,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: s.index == index ? c.primary : c.border,
+                      width: 1.5,
+                    ),
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('#${s.index + 1}',
-                          style: en(14,
-                              weight: FontWeight.w800, color: c.primary)),
-                      const SizedBox(width: 10),
+                      Text(
+                        '#${s.index + 1}',
+                        style: en(13, weight: FontWeight.w800, color: c.primary),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
-                          child: Text(s.text,
-                              style: en(16,
-                                  weight: FontWeight.w600,
-                                  color: c.text,
-                                  height: 1.6))),
+                        child: Text(
+                          s.text,
+                          style: en(
+                            16,
+                            weight: FontWeight.w600,
+                            color: c.text,
+                            height: 1.55,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

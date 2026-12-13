@@ -76,4 +76,27 @@ void main() {
     final joined = concatPcm([synth([100]), synth([100])]);
     expect(joined.durationMs, 500);
   });
+
+  test('slicePcmToWav produces sample-accurate clip with soft fade and tail', () {
+    final pcm = synth([1000]);
+    final wav = slicePcmToWav(pcm, 200, 500, tailSilenceMs: 80);
+    final back = decodeAudio(wav);
+    expect(back.sampleRate, 24000);
+    expect(back.durationMs, closeTo(380, 5));
+    expect(back.samples.first, 0);
+    expect(back.samples.last, 0);
+  });
+
+  test('alignPhrases snaps interior cut to low-energy gap between words', () {
+    final pcm = synth([500, 70, 600]);
+    final timeline = buildTimeline(pcm, ['Every evening Maya sat.']);
+    final phrases = alignPhrases(
+      timeline,
+      timeline.sentences.first,
+      ['Every evening,', 'Maya sat.'],
+      pcm: pcm,
+    );
+    expect(phrases, hasLength(2));
+    expect(phrases[0].endMs, closeTo(595, 90));
+  });
 }

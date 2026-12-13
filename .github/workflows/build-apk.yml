@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ReadBuddy.apk
-          gh release create "v2.1.${{ github.run_number }}" ReadBuddy.apk \
+          gh release create "v2.3.${{ github.run_number }}" ReadBuddy.apk \
             --target "$GITHUB_SHA" --latest \
-            --title "ReadBuddy 2.1.${{ github.run_number }}" \
-            --notes "ReadBuddy v2.1 (Web-Style UI) Android APK (arm64-v8a). Instant seek playback, persistent offline neural voice, Gemini 2.5 AI voice & phrasing coach, and Burmese storybook UI."
+            --title "ReadBuddy 2.3.${{ github.run_number }}" \
+            --notes "ReadBuddy v2.3 (Web-Parity Audio Engine + Precision OCR + Web-Style UI) Android APK (arm64-v8a). Instant seek playback, persistent offline neural voice, selectable Gemini AI voice & phrasing coach, and Burmese storybook UI."

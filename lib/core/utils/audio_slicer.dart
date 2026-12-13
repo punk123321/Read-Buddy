@@ -71,6 +71,41 @@ Uint8List encodeWav(Pcm pcm) {
   return bytes;
 }
 
+/// Extracts a sample-accurate slice from [pcm] with smooth cosine fade-in/out
+/// and clean trailing silence so ExoPlayer never clips ending consonants or pops.
+Uint8List slicePcmToWav(
+  Pcm pcm,
+  int startMs,
+  int endMs, {
+  int fadeInMs = 10,
+  int fadeOutMs = 18,
+  int tailSilenceMs = 80,
+}) {
+  final total = pcm.samples.length;
+  final s0 = (startMs * pcm.sampleRate ~/ 1000).clamp(0, total);
+  final s1 = (endMs * pcm.sampleRate ~/ 1000).clamp(s0, total);
+  final bodyLen = math.max(1, s1 - s0);
+  final tailLen = tailSilenceMs * pcm.sampleRate ~/ 1000;
+  final out = Int16List(bodyLen + tailLen);
+
+  final fadeIn = math.min(fadeInMs * pcm.sampleRate ~/ 1000, bodyLen ~/ 3);
+  final fadeOut = math.min(fadeOutMs * pcm.sampleRate ~/ 1000, bodyLen ~/ 3);
+
+  for (var i = 0; i < bodyLen && (s0 + i) < total; i++) {
+    var sample = pcm.samples[s0 + i].toDouble();
+    if (fadeIn > 0 && i < fadeIn) {
+      final gain = 0.5 * (1.0 - math.cos(math.pi * i / fadeIn));
+      sample *= gain;
+    } else if (fadeOut > 0 && i >= bodyLen - fadeOut) {
+      final rem = bodyLen - 1 - i;
+      final gain = 0.5 * (1.0 - math.cos(math.pi * rem / fadeOut));
+      sample *= gain;
+    }
+    out[i] = sample.round().clamp(-32768, 32767);
+  }
+  return encodeWav(Pcm(out, pcm.sampleRate));
+}
+
 Pcm concatPcm(List<Pcm> parts, {int gapMs = 300}) {
   final rate = parts.first.sampleRate;
   final gap = rate * gapMs ~/ 1000;
@@ -145,8 +180,9 @@ class SilenceScan {
   final int voiceEndMs;
 }
 
-/// RMS over 20 ms frames against an adaptive noise floor.
-SilenceScan scanSilence(Pcm pcm, {int minGapMs = 80}) {
+/// RMS over 20 ms frames against an adaptive noise floor (captures micro-pauses
+/// down to 40 ms for accurate inter-word phrase cuts).
+SilenceScan scanSilence(Pcm pcm, {int minGapMs = 40}) {
   const frameMs = 20;
   final size = pcm.sampleRate * frameMs ~/ 1000;
   final count = pcm.samples.length ~/ size;
@@ -301,10 +337,48 @@ List<TimeRange> alignRanges({
   return [
     for (var i = 0; i < pieces; i++)
       TimeRange(
-        math.max(startMs, cuts[i] - 25),
-        math.min(endMs, cuts[i + 1] + 50),
+        math.max(startMs, cuts[i] - 30),
+        math.min(endMs, cuts[i + 1] + 55),
       )
   ];
+}
+
+/// Finds the lowest-energy 10 ms frame near [targetMs] within [windowMs] so
+/// phrase cuts snap cleanly between words instead of chopping a vowel.
+int _snapToLowEnergy(
+  Pcm pcm,
+  int targetMs,
+  int minMs,
+  int maxMs, {
+  int windowMs = 200,
+}) {
+  final lo = math.max(minMs, targetMs - windowMs);
+  final hi = math.min(maxMs, targetMs + windowMs);
+  if (hi - lo < 20) return targetMs;
+
+  const frameMs = 10;
+  final frameSamples = math.max(1, pcm.sampleRate * frameMs ~/ 1000);
+  var bestMs = targetMs;
+  var bestEnergy = double.infinity;
+
+  for (var ms = lo; ms <= hi; ms += frameMs) {
+    final s0 = (ms * pcm.sampleRate ~/ 1000).clamp(0, pcm.samples.length - 1);
+    final s1 = math.min(pcm.samples.length, s0 + frameSamples);
+    if (s1 <= s0) continue;
+    var sum = 0.0;
+    for (var i = s0; i < s1; i++) {
+      final v = pcm.samples[i].toDouble();
+      sum += v * v;
+    }
+    final energy = sum / (s1 - s0);
+    final distPenalty = 1.0 + ((ms - targetMs).abs() / (windowMs * 4.0));
+    final score = energy * distPenalty;
+    if (score < bestEnergy) {
+      bestEnergy = score;
+      bestMs = ms;
+    }
+  }
+  return bestMs;
 }
 
 AudioTimeline buildTimeline(Pcm pcm, List<String> sentences) {
@@ -321,12 +395,36 @@ AudioTimeline buildTimeline(Pcm pcm, List<String> sentences) {
 List<TimeRange> alignPhrases(
   AudioTimeline timeline,
   TimeRange sentence,
-  List<String> phrases,
-) =>
-    alignRanges(
-      weights: [for (final p in phrases) textWeight(p)],
-      startMs: sentence.startMs,
-      endMs: sentence.endMs,
-      valleys: timeline.valleys,
-      minGapMs: 80,
+  List<String> phrases, {
+  Pcm? pcm,
+}) {
+  final base = alignRanges(
+    weights: [for (final p in phrases) textWeight(p)],
+    startMs: sentence.startMs,
+    endMs: sentence.endMs,
+    valleys: timeline.valleys,
+    minGapMs: 40,
+  );
+  if (pcm == null || base.length <= 1) return base;
+
+  final cuts = <int>[sentence.startMs];
+  for (var i = 0; i < base.length - 1; i++) {
+    final rough = ((base[i].endMs - 55) + (base[i + 1].startMs + 30)) ~/ 2;
+    final snapped = _snapToLowEnergy(
+      pcm,
+      rough,
+      cuts.last + 140,
+      sentence.endMs - 140,
     );
+    cuts.add(snapped);
+  }
+  cuts.add(sentence.endMs);
+
+  return [
+    for (var i = 0; i < base.length; i++)
+      TimeRange(
+        math.max(sentence.startMs, cuts[i] - 30),
+        math.min(sentence.endMs, cuts[i + 1] + 60),
+      )
+  ];
+}

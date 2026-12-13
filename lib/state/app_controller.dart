@@ -144,8 +144,11 @@ class AppController extends ChangeNotifier {
         (w) => w.name == s['wait'],
         orElse: () => WaitMode.auto,
       );
-      api.textModel = Models.normalizeText(s['textModel'] as String?);
-      api.ttsModel = Models.normalizeTts(s['ttsModel'] as String?);
+      // Older builds saved forced model ids; only keep a real choice.
+      if (s['modelsV'] == 3) {
+        api.textModel = Models.normalizeText(s['textModel'] as String?);
+        api.ttsModel = Models.normalizeTts(s['ttsModel'] as String?);
+      }
     }
     api.apiKey = await cache.readApiKey();
     engine.local = !aiOnline;
@@ -191,6 +194,7 @@ class AppController extends ChangeNotifier {
         'device': forceDeviceVoice,
         'buildUp': buildUp,
         'wait': waitMode.name,
+        'modelsV': 3,
         'textModel': api.textModel,
         'ttsModel': api.ttsModel,
       });
@@ -233,16 +237,20 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> addText(String text) async {
+  Future<void> addText(String text, {String? customTitle}) async {
     final clean = text.trim();
     if (!RegExp('[A-Za-z]').hasMatch(clean)) {
       _notices.add(const Notice('အင်္ဂလိပ်စာ မတွေ့ပါ'));
       return;
     }
     final words = clean.split(RegExp(r'\s+'));
+    final preferred = (customTitle ?? '').trim();
+    final title = preferred.isNotEmpty
+        ? preferred
+        : '${words.take(4).join(' ')}${words.length > 4 ? '…' : ''}';
     final item = Story(
       id: LocalCacheService.hashKey(clean, 'story'),
-      title: '${words.take(4).join(' ')}${words.length > 4 ? '…' : ''}',
+      title: title,
       level: '',
       text: clean,
     );
@@ -260,15 +268,22 @@ class AppController extends ChangeNotifier {
   Future<bool> hasOfflineAudio(Story s) async =>
       await engine.cached(parsePassage(s.text), voice) != null;
 
-  Future<void> importImage(String path, String? mimeType) async {
-    if (busyMessage != null) return;
+  /// Extracts English reading text from a cropped photo and returns an
+  /// [OcrResult] for quick parent verification before saving & speaking.
+  Future<OcrResult?> extractImageForReview(
+    String path,
+    String? mimeType,
+  ) async {
+    if (busyMessage != null) return null;
     _newSession();
-    busyMessage = '📷 စာရွက်ဖတ်နေပါတယ်...';
+    busyMessage = aiOnline
+        ? '✨ AI ဖြင့် စာရွက်ကို တိတိကျကျ ဖတ်နေပါတယ်...'
+        : '📷 စာရွက်ဖတ်နေပါတယ်...';
     notifyListeners();
     try {
-      String text;
+      OcrResult result;
       if (!aiOnline) {
-        text = await recognizeOffline(path);
+        result = await recognizeOffline(path);
       } else {
         try {
           final lower = path.toLowerCase();
@@ -278,23 +293,24 @@ class AppController extends ChangeNotifier {
                   : lower.endsWith('.webp')
                       ? 'image/webp'
                       : 'image/jpeg');
-          text = await api.extractPassage(await File(path).readAsBytes(), type);
+          result =
+              await api.extractPassage(await File(path).readAsBytes(), type);
         } on ApiException catch (e) {
           if (!e.isNetwork) rethrow;
-          text = await recognizeOffline(path);
+          result = await recognizeOffline(path);
         }
       }
-      await addText(text);
+      if (!RegExp('[A-Za-z]').hasMatch(result.passage)) {
+        _notices.add(const Notice('ဓာတ်ပုံထဲမှာ အင်္ဂလိပ်စာ မတွေ့ပါ'));
+        return null;
+      }
+      return result;
     } on ApiException catch (e) {
-      _notices.add(Notice(
-        e.messageMm,
-        retry: () => unawaited(importImage(path, mimeType)),
-      ));
+      _notices.add(Notice(e.messageMm));
+      return null;
     } catch (_) {
-      _notices.add(Notice(
-        'ဓာတ်ပုံ ဖတ်မရပါ',
-        retry: () => unawaited(importImage(path, mimeType)),
-      ));
+      _notices.add(const Notice('ဓာတ်ပုံ ဖတ်မရပါ။ ပိုကြည်အောင် ရိုက်စမ်းပါ'));
+      return null;
     } finally {
       busyMessage = null;
       notifyListeners();
@@ -795,10 +811,12 @@ class AppController extends ChangeNotifier {
           }
           var range = master.timeline.sentences[step.sentence];
           if (!step.isBuildUp) {
+            final pcm = await engine.pcmFor(master.path);
             range = alignPhrases(
               master.timeline,
               range,
               [for (final p in step.phrases) p.text],
+              pcm: pcm,
             )[step.phraseIndex];
           }
           spokenMs = range.durationMs;
@@ -823,31 +841,25 @@ class AppController extends ChangeNotifier {
 
   // ---------------------------------------------------------------- words
 
+  /// Speaks a tapped word using the SAME voice engine as the story (Gemini AI
+  /// child voice when API Key is set, or warm offline neural voice otherwise).
+  /// Falls back to Android system TTS only if the primary voice fails.
   Future<void> speakWord(String word, {bool slow = false}) async {
-    _newSession();
+    final session = _newSession();
     notifyListeners();
     final rate = slow ? 0.72 : 1.0;
     final preset = voice;
-    final file = engine.wordFile(word, preset);
-    if (!deviceMode && await file.exists()) {
-      await engine.play(file.path, speed: rate);
-      return;
+    if (!deviceMode) {
+      try {
+        final file = await engine.ensureWord(word, preset);
+        if (session != _session) return;
+        await engine.play(file.path, speed: rate);
+        return;
+      } catch (_) {
+        if (session != _session) return;
+      }
     }
-    if (!deviceMode) unawaited(_cacheWord(word, preset, file));
     await device.speak(word, speed: rate);
-  }
-
-  final Set<String> _fetchingWords = {};
-
-  Future<void> _cacheWord(String word, VoicePreset preset, File file) async {
-    if (!_fetchingWords.add(file.path)) return;
-    try {
-      await engine.createWord(word, preset);
-    } catch (_) {
-      // Device voice already spoke the word immediately.
-    } finally {
-      _fetchingWords.remove(file.path);
-    }
   }
 
   static String _wordKey(String word, String sentence) =>

@@ -7,6 +7,7 @@ import 'package:readbuddy/core/theme/app_theme.dart';
 import 'package:readbuddy/core/utils/glossary.dart';
 import 'package:readbuddy/core/utils/text_parser.dart';
 import 'package:readbuddy/data/models/models.dart';
+import 'package:readbuddy/data/services/offline_services.dart';
 import 'package:readbuddy/widgets/phrase_notation.dart';
 
 void main() {
@@ -26,13 +27,11 @@ void main() {
     expect(phrases.last.pause, '//');
   });
 
-  test('normalizes legacy 3.8 model ids to valid Gemini 2.5 models', () {
-    expect(Models.normalizeText('gemini-3.8-flash'), 'gemini-2.5-flash');
-    expect(
-      Models.normalizeTts('gemini-3.8-flash-tts'),
-      'gemini-2.5-flash-preview-tts',
-    );
-    expect(Models.normalizeText('gemini-2.5-flash'), 'gemini-2.5-flash');
+  test('keeps the chosen model and fills in the default', () {
+    expect(Models.normalizeText('models/gemini-2.5-flash'), 'gemini-2.5-flash');
+    expect(Models.normalizeTts(' my-own-tts '), 'my-own-tts');
+    expect(Models.normalizeText(''), Models.text);
+    expect(Models.normalizeTts(null), Models.tts);
   });
 
   test('word list finds inflected forms', () {
@@ -43,6 +42,20 @@ void main() {
       expect(glossary.lookup(word), isNotNull, reason: word);
     }
     expect(glossary.lookup('zzyzx'), isNull);
+  });
+
+
+  test('offline OCR filter drops textbook chrome and garbled handwriting', () {
+    final cleaned = cleanOfflineBlocks([
+      'Reading\n1 Read and listen.',
+      'The Aztecs lived in Mexico about 700 years ago.\nvege-\ntables and fruit.',
+      's@3#c~!! 9%^\n36 Unit 9 The Aztecs',
+    ]);
+    expect(cleaned, contains('The Aztecs lived in Mexico about 700 years ago.'));
+    expect(cleaned, contains('vegetables and fruit.'));
+    expect(cleaned, isNot(contains('Read and listen')));
+    expect(cleaned, isNot(contains('Unit 9')));
+    expect(cleaned, isNot(contains('s@3#')));
   });
 
   testWidgets('phrase notation fits a 360dp phone without overflow', (

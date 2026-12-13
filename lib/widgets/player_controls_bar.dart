@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/constants/prompts.dart';
 import '../core/theme/app_theme.dart';
 import '../state/app_controller.dart';
+import '../features/settings/settings_sheet.dart';
 import 'common.dart';
 
 /// Web-style all-in-one Voice, Speed, Font Size, and Master Playback card.
@@ -45,6 +46,41 @@ class VoiceSpeedControlCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Active Voice Engine Indicator (so user immediately knows if Web Gemini voice is active)
+          PressScale(
+            onTap: app.aiOnline ? null : () => showSettingsSheet(context),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: app.aiOnline ? c.greenSoft : c.amberSoft,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: (app.aiOnline ? c.green : c.amber).withAlpha(110),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      app.aiOnline
+                          ? '✨ Gemini AI အသံ ဖွင့်ထားပါတယ် (Web အသံအတိုင်း)'
+                          : '📱 Offline အသံသုံးနေသည် • Web အသံအတိုင်းလိုချင်ရင် ⚙️ API Key ထည့်ပါ',
+                      style: mm(
+                        11,
+                        weight: FontWeight.w700,
+                        color: app.aiOnline ? c.green : c.amber,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                  if (!app.aiOnline)
+                    Icon(Icons.chevron_right_rounded, size: 18, color: c.amber),
+                ],
+              ),
+            ),
+          ),
+
           // 4-Column Voice Grid (matches Web .voice-grid)
           Row(
             children: [

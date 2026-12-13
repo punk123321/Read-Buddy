@@ -65,7 +65,7 @@ class GeminiApiService {
       throw ApiException(switch (res.statusCode) {
         400 || 401 || 403 =>
           'API Key သို့မဟုတ် ဆက်တင် မှားနေပါတယ် (${res.statusCode})',
-        404 => 'Model အမည် မတွေ့ပါ (ဆက်တင် → Default ပြန်ထားပါ)',
+        404 => 'ဒီ model ကို သုံးမရပါ။ ဆက်တင်မှာ တခြား model ရွေးပါ',
         429 => 'API သုံးခွင့် ခဏပြည့်သွားပါပြီ။ ခဏနေမှ ပြန်စမ်းပါ',
         _ => 'ဆာဗာ အဆင်မပြေပါ (${res.statusCode})',
       });
@@ -83,17 +83,23 @@ class GeminiApiService {
   Future<String> _text(
     List<Map<String, dynamic>> parts, {
     bool json = false,
+    double? temperature,
   }) async {
+    final config = <String, dynamic>{
+      if (json) 'responseMimeType': 'application/json',
+      // Sampling settings are deprecated from Gemini 3 on.
+      if (temperature != null && textModel.contains('2.5'))
+        'temperature': temperature,
+    };
     final out = await _generate(
       textModel,
       {
         'contents': [
           {'role': 'user', 'parts': parts}
         ],
-        if (json)
-          'generationConfig': {'responseMimeType': 'application/json'},
+        if (config.isNotEmpty) 'generationConfig': config,
       },
-      const Duration(seconds: 60),
+      const Duration(seconds: 75),
     );
     final text = out
         .whereType<Map>()
@@ -115,12 +121,47 @@ class GeminiApiService {
     }
   }
 
-  Future<String> extractPassage(Uint8List image, String mimeType) => _text([
-        {'text': ocrPrompt},
+  /// High-precision verbatim textbook OCR (temperature 0.0, structured JSON).
+  Future<OcrResult> extractPassage(Uint8List image, String mimeType) async {
+    final raw = await _text(
+      [
         {
           'inlineData': {'mimeType': mimeType, 'data': base64Encode(image)}
         },
-      ]);
+        {'text': ocrPrompt},
+      ],
+      json: true,
+      temperature: 0.0,
+    );
+    try {
+      final obj = _decodeObject(raw);
+      final passage = '${obj['passage'] ?? ''}'
+          .replaceAll('\r\n', '\n')
+          .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+          .trim();
+      final title = '${obj['title'] ?? ''}'.trim();
+      final uncertain = [
+        for (final w in (obj['uncertain_words'] as List? ?? const []))
+          '$w'.trim(),
+      ].where((w) => w.isNotEmpty).toList();
+      if (passage.isNotEmpty) {
+        return OcrResult(
+          passage: passage,
+          title: title,
+          uncertainWords: uncertain,
+          usedAi: true,
+        );
+      }
+    } catch (_) {
+      // Fall back to cleaned raw text if model returned plain text.
+    }
+    final fallback = raw
+        .replaceAll(RegExp(r'^```[a-z]*\n?', multiLine: true), '')
+        .replaceAll(RegExp(r'```$'), '')
+        .trim();
+    if (fallback.isEmpty) throw const ApiException('ဓာတ်ပုံထဲမှ စာသားဖတ်မရပါ');
+    return OcrResult(passage: fallback, usedAi: true);
+  }
 
   Future<Map<String, dynamic>> analyzePhrasing(List<String> sentences) async =>
       _decodeObject(
@@ -129,6 +170,7 @@ class GeminiApiService {
             {'text': phrasingPrompt(sentences)}
           ],
           json: true,
+          temperature: 0.1,
         ),
       );
 
@@ -139,6 +181,7 @@ class GeminiApiService {
           {'text': wordPrompt(word, sentence)}
         ],
         json: true,
+        temperature: 0.1,
       ),
     );
     return WordInfo.fromJson({...json, 'word': word});
@@ -146,6 +189,8 @@ class GeminiApiService {
 
   /// Synthesizes speech using Gemini Native TTS (24kHz 16-bit PCM).
   Future<SynthesizedAudio> synthesize(String text, VoicePreset voice) async {
+    // Older TTS models take the style inside the text; newer ones separately.
+    final legacy = ttsModel.contains('2.5') || ttsModel.contains('3.1');
     final parts = await _generate(
       ttsModel,
       {
@@ -153,16 +198,24 @@ class GeminiApiService {
           {
             'role': 'user',
             'parts': [
-              {'text': '${voice.style}\n\n$text'}
+              if (legacy)
+                {'text': '${voice.style}\n\n$text'}
+              else
+                {
+                  'text': text,
+                  'speech_metadata': {'style': voice.style},
+                }
             ]
           }
         ],
         'generationConfig': {
           'responseModalities': ['AUDIO'],
           'speechConfig': {
-            'voiceConfig': {
-              'prebuiltVoiceConfig': {'voiceName': voice.geminiVoice}
-            },
+            'voiceConfig': legacy
+                ? {
+                    'prebuiltVoiceConfig': {'voiceName': voice.geminiVoice}
+                  }
+                : {'voice': voice.geminiVoice},
           },
         },
       },
@@ -180,6 +233,44 @@ class GeminiApiService {
       }
     }
     throw const ApiException('အသံဖိုင် မရရှိပါ');
+  }
+
+  /// Models that the current key can call, split into text and speech.
+  Future<({List<String> text, List<String> tts})> listModels(String key) async {
+    final uri = Uri.https('generativelanguage.googleapis.com',
+        '/v1beta/models', {'pageSize': '1000'});
+    final http.Response res;
+    try {
+      res = await _client.get(uri, headers: {
+        'x-goog-api-key': key
+      }).timeout(const Duration(seconds: 30));
+    } catch (_) {
+      throw const ApiException('အင်တာနက် ချိတ်ဆက်မရပါ', isNetwork: true);
+    }
+    if (res.statusCode != 200) {
+      throw ApiException('API Key စစ်မရပါ (${res.statusCode})');
+    }
+    final text = <String>[];
+    final tts = <String>[];
+    try {
+      final json =
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      for (final m in json['models'] as List) {
+        final methods = (m as Map)['supportedGenerationMethods'] as List?;
+        if (methods == null || !methods.contains('generateContent')) continue;
+        final id = '${m['name']}'.replaceFirst('models/', '');
+        if (!id.startsWith('gemini')) continue;
+        if (id.contains('tts')) {
+          tts.add(id);
+        } else if (!RegExp('image|audio|live|embedding|robotics|computer')
+            .hasMatch(id)) {
+          text.add(id);
+        }
+      }
+    } catch (_) {
+      throw const ApiException('Model စာရင်း ဖတ်မရပါ');
+    }
+    return (text: text..sort(), tts: tts..sort());
   }
 
   void dispose() {

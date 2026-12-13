@@ -11,6 +11,8 @@ import '../../state/app_controller.dart';
 import '../../widgets/common.dart';
 import '../../widgets/player_controls_bar.dart';
 import '../lookup/word_tab.dart';
+import '../ocr/image_crop_sheet.dart';
+import '../ocr/ocr_review_sheet.dart';
 import '../phrasing/phrasing_tab.dart';
 import '../reader/read_tab.dart';
 import '../repeat/repeat_tab.dart';
@@ -80,11 +82,44 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final file = await ImagePicker()
-          .pickImage(source: source, maxWidth: 1600, imageQuality: 82);
-      if (file == null) return;
-      await app.importImage(file.path, file.mimeType);
+          .pickImage(source: source, maxWidth: 2200, imageQuality: 92);
+      if (file == null || !mounted) return;
+      await _cropAndReviewPhoto(file.path, file.mimeType);
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('ဓာတ်ပုံ ယူမရပါ')));
+    }
+  }
+
+  Future<void> _cropAndReviewPhoto(String rawPath, String? rawMime) async {
+    final app = _app;
+    if (app == null || !mounted) return;
+    while (mounted) {
+      final cropped = await showImageCropScreen(
+        context,
+        imagePath: rawPath,
+        mimeType: rawMime,
+        aiOnline: app.aiOnline,
+      );
+      if (cropped == null || !mounted) return;
+
+      final result =
+          await app.extractImageForReview(cropped.path, cropped.mimeType);
+      if (result == null || !mounted) return;
+
+      final review = await showOcrReviewSheet(
+        context,
+        imagePath: cropped.path,
+        result: result,
+      );
+      if (review == null || !mounted) return;
+      if (review.recrop) continue;
+      if (review.confirmedText != null && review.confirmedText!.isNotEmpty) {
+        await app.addText(
+          review.confirmedText!,
+          customTitle: result.title,
+        );
+      }
+      return;
     }
   }
 

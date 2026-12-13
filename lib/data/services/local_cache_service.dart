@@ -31,6 +31,8 @@ class LocalCacheService {
   File audioFile(String key) => File('${_root.path}/audio/$key.wav');
   File timelineFile(String key) => File('${_root.path}/audio/$key.json');
   File get chimeFile => File('${_root.path}/chime.wav');
+  File sliceFile(bool alt) =>
+      File('${_root.path}/slice_${alt ? 'b' : 'a'}.wav');
 
   Future<void> writeBytes(File file, Uint8List bytes) async {
     final tmp = File('${file.path}.tmp');

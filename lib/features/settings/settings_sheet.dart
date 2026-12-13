@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/prompts.dart';
 import '../../core/theme/app_theme.dart';
+import '../../data/services/gemini_api_service.dart';
 import '../../state/app_controller.dart';
 import '../../widgets/common.dart';
 
@@ -26,6 +27,51 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late bool _device = widget.app.forceDeviceVoice;
   late bool _dark = widget.app.darkMode;
   bool _hideKey = true;
+  List<String> _textChoices = Models.textChoices;
+  List<String> _ttsChoices = Models.ttsChoices;
+  String _listStatus = '';
+  bool _listing = false;
+
+  Future<void> _loadModels() async {
+    final key = _key.text.trim();
+    if (key.isEmpty) {
+      setState(() => _listStatus = 'API Key အရင်ထည့်ပါ');
+      return;
+    }
+    setState(() {
+      _listing = true;
+      _listStatus = '⏳ စာရင်းယူနေပါတယ်...';
+    });
+    try {
+      final found = await widget.app.api.listModels(key);
+      if (!mounted) return;
+      setState(() {
+        if (found.text.isNotEmpty) _textChoices = found.text;
+        if (found.tts.isNotEmpty) _ttsChoices = found.tts;
+        _listStatus = '✅ သင့် Key နဲ့ ရတဲ့ model များ';
+      });
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _listStatus = e.messageMm);
+    } finally {
+      if (mounted) setState(() => _listing = false);
+    }
+  }
+
+  Widget _choices(TextEditingController controller, List<String> ids) =>
+      ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (_, value, __) => Wrap(
+          spacing: 6,
+          children: [
+            for (final id in ids)
+              ChoiceChip(
+                label: Text(id, style: en(12, height: 1.3)),
+                selected: value.text.trim() == id,
+                onSelected: (_) => controller.text = id,
+              ),
+          ],
+        ),
+      );
 
   @override
   void dispose() {
@@ -98,17 +144,26 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         ),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
-          title: Text('အဆင့်မြင့် (Models & Cache)', style: mm(14, color: c.muted)),
+          title: Text('🤖 AI Model ရွေးရန် / Cache', style: mm(14, color: c.muted)),
           children: [
-            _field(_textModel, 'Text / OCR model'),
-            _field(_ttsModel, 'TTS model'),
+            TextButton(
+              onPressed: _listing ? null : _loadModels,
+              child: Text('🔎 Key နဲ့ ရတဲ့ model စာရင်းယူမည်',
+                  style: mm(13, weight: FontWeight.w700, color: c.blue)),
+            ),
+            if (_listStatus.isNotEmpty)
+              Text(_listStatus, style: mm(12, color: c.muted)),
+            _field(_textModel, 'စာ / OCR model (ကိုယ်တိုင်ရိုက်လည်းရ)'),
+            _choices(_textModel, _textChoices),
+            _field(_ttsModel, 'အသံ (TTS) model (ကိုယ်တိုင်ရိုက်လည်းရ)'),
+            _choices(_ttsModel, _ttsChoices),
             TextButton(
               onPressed: () {
                 _textModel.text = Models.text;
                 _ttsModel.text = Models.tts;
               },
               child: Text(
-                '🔄 Default Model ပြန်ထားမည် (Gemini 2.5)',
+                '🔄 Default Model ပြန်ထားမည် (Gemini 3.8)',
                 style: mm(13, weight: FontWeight.w700, color: c.blue),
               ),
             ),

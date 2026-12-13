@@ -142,7 +142,7 @@ class AudioTimeline {
   final List<Valley> valleys;
 
   /// Raise when alignment changes, so saved audio is re-sliced automatically.
-  static const version = 2;
+  static const version = 3;
 
   Map<String, dynamic> toJson() => {
         'v': version,
@@ -165,4 +165,19 @@ class AudioTimeline {
           for (final v in j['valleys'] as List) Valley(v[0] as int, v[1] as int)
         ],
       );
+}
+
+
+class OcrResult {
+  const OcrResult({
+    required this.passage,
+    this.title = '',
+    this.uncertainWords = const [],
+    this.usedAi = false,
+  });
+
+  final String passage;
+  final String title;
+  final List<String> uncertainWords;
+  final bool usedAi;
 }

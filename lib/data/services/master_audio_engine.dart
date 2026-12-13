@@ -45,7 +45,14 @@ class MasterAudioEngine {
     final json = await _cache.readTimeline(key);
     if (json == null || !await file.exists()) return null;
     try {
-      final timeline = AudioTimeline.fromJson(json as Map<String, dynamic>);
+      final map = json as Map<String, dynamic>;
+      var timeline = AudioTimeline.fromJson(map);
+      if (map['v'] != AudioTimeline.version) {
+        // Re-slice the saved audio; no new request is needed.
+        timeline = buildTimeline(decodeAudio(await file.readAsBytes()),
+            [for (final s in passage.sentences) s.text]);
+        await _cache.writeJson(_cache.timelineFile(key), timeline.toJson());
+      }
       if (timeline.sentences.length != passage.sentences.length) return null;
       return MasterAudio(key, file.path, timeline);
     } catch (_) {

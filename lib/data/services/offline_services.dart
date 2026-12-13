@@ -49,20 +49,32 @@ class DeviceVoice {
   }
 }
 
+/// A block that stops mid-sentence continues in the next one.
+String _joinBrokenBlocks(Iterable<String> blocks) {
+  final out = StringBuffer();
+  for (final block in blocks) {
+    if (out.isNotEmpty) {
+      final ended = RegExp('[.!?]["\'”’)]?\$').hasMatch(out.toString());
+      out.write(ended ? '\n\n' : ' ');
+    }
+    out.write(block);
+  }
+  return out.toString();
+}
+
 /// On-device OCR.
 Future<String> recognizeOffline(String imagePath) async {
   final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     final result =
         await recognizer.processImage(InputImage.fromFilePath(imagePath));
-    return result.blocks
+    return _joinBrokenBlocks(result.blocks
         .map((b) => b.text
             .replaceAll(RegExp(r'-\n(?=[a-z])'), '')
             .replaceAll('\n', ' ')
             .trim())
         // Drop page numbers and other fragments.
-        .where((t) => t.split(RegExp(r'\s+')).length > 2)
-        .join('\n\n');
+        .where((t) => t.split(RegExp(r'\s+')).length > 2));
   } finally {
     await recognizer.close();
   }

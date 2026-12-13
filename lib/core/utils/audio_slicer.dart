@@ -162,40 +162,121 @@ SilenceScan scanSilence(Pcm pcm, {int minGapMs = 100}) {
 int textWeight(String text) =>
     math.max(4, text.replaceAll(RegExp(r'\s+'), ' ').trim().length + 3);
 
-/// Splits [startMs]..[endMs] in proportion to [weights], snapping each cut to
-/// the nearest pause within [windowMs].
+/// A place where one piece of text may end and the next begin.
+class _Cut {
+  const _Cut(this.ms, this.speechMs, this.reward);
+  final int ms;
+
+  /// Spoken time before this point, with pauses taken out.
+  final double speechMs;
+  final double reward;
+}
+
+/// Splits [startMs]..[endMs] into one range per weight.
+///
+/// All cuts are chosen together: each piece should take a share of the
+/// *spoken* time matching its text length, and longer pauses are preferred.
+/// An early misjudgement therefore cannot push later pieces off, which
+/// snapping each cut separately would do.
 List<TimeRange> alignRanges({
   required List<int> weights,
   required int startMs,
   required int endMs,
   required List<Valley> valleys,
   int minGapMs = 160,
-  int windowMs = 450,
 }) {
   if (weights.isEmpty) return const [];
+  final pauses = [
+    for (final v in valleys)
+      if (v.midMs > startMs && v.midMs < endMs) v
+  ];
+
+  double speechAt(int ms) {
+    var quiet = 0.0;
+    for (final v in pauses) {
+      final from = v.midMs - v.lengthMs / 2;
+      if (from >= ms) break;
+      quiet += math.min(v.lengthMs.toDouble(), ms - from);
+    }
+    return ms - startMs - quiet;
+  }
+
+  final candidates = <_Cut>[
+    for (final v in pauses)
+      if (v.lengthMs >= minGapMs)
+        _Cut(v.midMs, speechAt(v.midMs), 0.6 * math.min(v.lengthMs, 900)),
+  ];
+  // Penalised fallback points, for text that was read without a pause.
+  final step = math.max(100, (endMs - startMs) ~/ 500);
+  for (var ms = startMs + step; ms < endMs; ms += step) {
+    candidates.add(_Cut(ms, speechAt(ms), -1500));
+  }
+  candidates.sort((a, b) => a.ms.compareTo(b.ms));
+
+  final first = _Cut(startMs, 0, 0);
+  final last = _Cut(endMs, speechAt(endMs), 0);
   final total = weights.fold<int>(0, (a, b) => a + b);
-  final cuts = <int>[startMs];
-  var acc = 0;
-  for (var i = 0; i < weights.length - 1; i++) {
-    acc += weights[i];
-    final expected = startMs + (endMs - startMs) * acc ~/ total;
-    var best = expected;
-    var bestDistance = windowMs + 1;
-    for (final v in valleys) {
-      final distance = (v.midMs - expected).abs();
-      if (v.lengthMs >= minGapMs &&
-          distance < bestDistance &&
-          v.midMs > cuts.last + 150 &&
-          v.midMs < endMs) {
-        best = v.midMs;
-        bestDistance = distance;
+  double cost(_Cut a, _Cut b, int piece) {
+    final expected = last.speechMs * weights[piece] / total;
+    final error = b.speechMs - a.speechMs - expected;
+    return error * error / (expected + 400);
+  }
+
+  final n = candidates.length;
+  final pieces = weights.length;
+  final from = List.generate(pieces, (_) => List<int>.filled(n, -1));
+  var previous = List<double>.filled(n, double.infinity);
+  for (var j = 0; j < n; j++) {
+    if (pieces > 1) {
+      previous[j] = cost(first, candidates[j], 0) - candidates[j].reward;
+    }
+  }
+  for (var k = 1; k < pieces - 1; k++) {
+    final current = List<double>.filled(n, double.infinity);
+    for (var j = 0; j < n; j++) {
+      for (var i = 0; i < j; i++) {
+        if (candidates[j].ms - candidates[i].ms < 150) continue;
+        final value = previous[i] +
+            cost(candidates[i], candidates[j], k) -
+            candidates[j].reward;
+        if (value < current[j]) {
+          current[j] = value;
+          from[k][j] = i;
+        }
       }
     }
-    cuts.add(best.clamp(cuts.last, endMs));
+    previous = current;
   }
-  cuts.add(endMs);
+
+  var best = -1;
+  var bestValue = double.infinity;
+  if (pieces > 1) {
+    for (var i = 0; i < n; i++) {
+      final value = previous[i] + cost(candidates[i], last, pieces - 1);
+      if (value < bestValue) {
+        bestValue = value;
+        best = i;
+      }
+    }
+  }
+
+  final cuts = List<int>.filled(pieces + 1, endMs);
+  cuts[0] = startMs;
+  if (best >= 0) {
+    for (var k = pieces - 1; k >= 1; k--) {
+      cuts[k] = candidates[best].ms;
+      if (k > 1) best = from[k - 1][best];
+    }
+  } else {
+    // Too little audio to separate: fall back to plain proportions.
+    var acc = 0;
+    for (var i = 0; i < pieces - 1; i++) {
+      acc += weights[i];
+      cuts[i + 1] = startMs + (endMs - startMs) * acc ~/ total;
+    }
+  }
   return [
-    for (var i = 0; i < weights.length; i++)
+    for (var i = 0; i < pieces; i++)
       TimeRange(
         math.max(startMs, cuts[i] - 30),
         math.min(endMs, cuts[i + 1] + 40),

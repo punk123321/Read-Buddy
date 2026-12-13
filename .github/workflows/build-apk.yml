@@ -18,6 +18,12 @@ jobs:
           flutter-version: "3.35.7"
           channel: stable
           cache: true
+      # Keeps one signing key between builds, so an update installs over the
+      # previous version and keeps its data.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       - name: Generate Android project
         run: bash tool/setup_android.sh
       - run: flutter pub get

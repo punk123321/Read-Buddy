@@ -141,7 +141,11 @@ class AudioTimeline {
   final List<TimeRange> sentences;
   final List<Valley> valleys;
 
+  /// Raise when alignment changes, so saved audio is re-sliced.
+  static const version = 2;
+
   Map<String, dynamic> toJson() => {
+        'v': version,
         'durationMs': durationMs,
         'sentences': [
           for (final r in sentences) [r.startMs, r.endMs]

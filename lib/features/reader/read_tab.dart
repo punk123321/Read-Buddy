@@ -1,14 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../data/models/models.dart';
 import '../../state/app_controller.dart';
 import '../../widgets/common.dart';
-
-const _digits = '၀၁၂၃၄၅၆၇၈၉';
-
-String mmNumber(int n) => '$n'.split('').map((d) => _digits[int.parse(d)]).join();
 
 class ReadTab extends StatefulWidget {
   const ReadTab({super.key});
@@ -17,19 +14,60 @@ class ReadTab extends StatefulWidget {
   State<ReadTab> createState() => _ReadTabState();
 }
 
+/// The whole story as one page of flowing text.
 class _ReadTabState extends State<ReadTab> {
+  final _scroll = ScrollController();
   final Map<int, GlobalKey> _keys = {};
+  final Map<int, TapGestureRecognizer> _taps = {};
   int? _shown;
 
-  void _follow(int? active) {
+  @override
+  void dispose() {
+    for (final tap in _taps.values) {
+      tap.dispose();
+    }
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  TapGestureRecognizer _tap(int sentence) => _taps.putIfAbsent(
+      sentence,
+      () => TapGestureRecognizer()
+        ..onTap = () {
+          HapticFeedback.lightImpact();
+          AppScope.of(context).playSentence(sentence);
+        });
+
+  /// Scrolls the spoken sentence towards the middle of the screen.
+  void _follow(AppController app) {
+    final active = app.activeSentence;
     if (active == _shown) return;
     _shown = active;
     if (active == null) return;
+    final paragraph =
+        app.passage.paragraphs[app.passage.sentences[active].paragraph];
+    var start = 0;
+    for (final s in paragraph.sentences) {
+      if (s.index == active) break;
+      start += s.text.length + 1;
+    }
+    final end = start + app.passage.sentences[active].text.length;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = _keys[active]?.currentContext;
-      if (!mounted || target == null || !target.mounted) return;
-      Scrollable.ensureVisible(target,
-          alignment: 0.4,
+      final object =
+          _keys[paragraph.index]?.currentContext?.findRenderObject();
+      if (!mounted || !_scroll.hasClients || object is! RenderParagraph) return;
+      final boxes = object.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: end));
+      if (boxes.isEmpty) return;
+      final rect = boxes
+          .map((b) => b.toRect())
+          .reduce((a, b) => a.expandToInclude(b));
+      final target = RenderAbstractViewport.of(object)
+          .getOffsetToReveal(object, 0.4, rect: rect)
+          .offset;
+      _scroll.animateTo(
+          target.clamp(0.0, _scroll.position.maxScrollExtent),
           duration: const Duration(milliseconds: 350),
           curve: Curves.easeOutCubic);
     });
@@ -39,81 +77,55 @@ class _ReadTabState extends State<ReadTab> {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final c = context.rb;
-    _follow(app.activeSentence);
-
-    Widget sentence(Sentence s) {
-      final active = app.activeSentence == s.index;
-      return Semantics(
-        key: _keys.putIfAbsent(s.index, GlobalKey.new),
-        child: PressScale(
-          onTap: () {
-            HapticFeedback.lightImpact();
-            app.playSentence(s.index);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 250),
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 48),
-            margin: const EdgeInsets.only(top: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: active ? c.highlight : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(s.text,
-                style:
-                    en(app.fontSize, weight: FontWeight.w600, color: c.text)),
-          ),
-        ),
-      );
-    }
+    final style = en(app.fontSize, weight: FontWeight.w600, color: c.text);
+    _follow(app);
 
     return SingleChildScrollView(
+      controller: _scroll,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       child: Column(
         children: [
-          Text('💬 ဝါကျကို နှိပ်ပြီး နားထောင်ပါ',
+          Text('💬 ဝါကျကို နှိပ်ပါ • ဖိထားရင် အပိုဒ်လိုက်ဖတ်',
               textAlign: TextAlign.center, style: mm(13, color: c.muted)),
           const SizedBox(height: 8),
-          for (final p in app.passage.paragraphs)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: WarmCard(
-                color:
-                    app.activeParagraph == p.index ? c.surfaceWarm : c.surface,
-                borderColor:
-                    app.activeParagraph == p.index ? c.primary : c.border,
-                child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Text('အပိုဒ် ${mmNumber(p.index + 1)}',
-                            style: mm(13,
-                                weight: FontWeight.w700, color: c.muted)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: SizedBox(
-                              width: 160,
-                              child: RbButton(
-                                label: '🔊 ဒီအပိုဒ်ဖတ်',
-                                height: 48,
-                                fontSize: 13,
-                                color: c.primarySoft,
-                                foreground: c.primary,
-                                onTap: () => app.playParagraph(p.index),
+          WarmCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final p in app.passage.paragraphs)
+                  Padding(
+                    padding: EdgeInsets.only(
+                        bottom: p == app.passage.paragraphs.last ? 0 : 16),
+                    child: GestureDetector(
+                      onLongPress: () {
+                        HapticFeedback.mediumImpact();
+                        app.playParagraph(p.index);
+                      },
+                      child: RichText(
+                        key: _keys.putIfAbsent(p.index, GlobalKey.new),
+                        textScaler: MediaQuery.textScalerOf(context),
+                        text: TextSpan(
+                          style: style,
+                          children: [
+                            for (final s in p.sentences) ...[
+                              TextSpan(
+                                text: s.text,
+                                recognizer: _tap(s.index),
+                                style: app.activeSentence == s.index
+                                    ? TextStyle(backgroundColor: c.highlight)
+                                    : null,
                               ),
-                            ),
-                          ),
+                              if (s != p.sentences.last)
+                                const TextSpan(text: ' '),
+                            ],
+                          ],
                         ),
-                      ],
+                      ),
                     ),
-                    for (final s in p.sentences) sentence(s),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ),
+          ),
         ],
       ),
     );

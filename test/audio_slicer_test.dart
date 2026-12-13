@@ -36,6 +36,28 @@ void main() {
     }
   });
 
+  test('follows a long pause even when text length suggests otherwise', () {
+    // A slowly read first sentence, then a quick second one.
+    final timeline = buildTimeline(
+        synth([2400, 500, 900]), ['Aaaa bbbb cccc.', 'Dddd eeee ffff.']);
+    expect(timeline.sentences[0].endMs, closeTo(2690, 80));
+  });
+
+  test('prefers the sentence pause over a comma pause', () {
+    final timeline = buildTimeline(synth([700, 180, 700, 550, 1400]),
+        ['Well, here we are.', 'Now we can go home.']);
+    expect(timeline.sentences[0].endMs, closeTo(1895, 100));
+  });
+
+  test('later sentences do not drift', () {
+    final timeline = buildTimeline(
+        synth([2000, 450, 600, 450, 600, 450, 600]),
+        ['One two three.', 'One two three.', 'One two three.', 'One two.']);
+    expect(timeline.sentences[1].startMs, closeTo(2195, 100));
+    expect(timeline.sentences[2].startMs, closeTo(3245, 100));
+    expect(timeline.sentences[3].startMs, closeTo(4295, 100));
+  });
+
   test('WAV survives a round trip', () {
     final pcm = synth([200]);
     final back = decodeAudio(encodeWav(pcm));
